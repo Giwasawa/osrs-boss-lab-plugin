@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Giwasawa/osrs-boss-lab/data/schema/run-log.schema.json",
   "title": "Boss Lab run record",
-  "description": "One run of one boss. The plugin writes one of these per line into ~/.runelite/osrs-boss-lab/<boss-id>/runs-YYYY-MM.jsonl. Contains no personal data: no RSN, no account id, no other players, no location outside the boss area.",
+  "description": "One run of one boss. The plugin writes one of these per line into ~/.runelite/plugin-data/boss-lab/<boss-id>/runs-YYYY-MM.jsonl. Contains no personal data: no RSN, no account id, no other players, no location outside the boss area.",
   "type": "object",
   "required": [
     "schema_version",
@@ -182,14 +182,7 @@
         "properties": {
           "kind": {
             "type": "string",
-            "enum": [
-              "chat",
-              "widget",
-              "animation",
-              "object",
-              "varbit",
-              "graphic"
-            ]
+            "enum": ["chat", "widget", "animation", "object", "varbit", "graphic", "npc", "varp", "region"]
           },
           "tick": {
             "type": "integer"

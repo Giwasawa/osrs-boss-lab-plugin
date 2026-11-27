@@ -210,6 +210,29 @@ public class InventoryTracker
 		}
 	}
 
+	/**
+	 * One stack of loot, priced now.
+	 *
+	 * <p>A noted stack is logged against the loose item, which is the one that carries a
+	 * price. Loot is counted in items, never doses: it is what the chest showed.
+	 */
+	public LoggedItem lootItem(BossSpec spec, int itemId, int qty)
+	{
+		ItemComposition comp = pricer.composition(itemId);
+		boolean noted = false;
+		int canonical = itemId;
+		if (comp != null && comp.getNote() != -1)
+		{
+			noted = true;
+			int linked = comp.getLinkedNoteId();
+			if (linked > 0)
+			{
+				canonical = linked;
+			}
+		}
+		return pricer.price(spec, canonical, qty, noted);
+	}
+
 	// ---- pricing a snapshot or a diff --------------------------------
 	public List<LoggedItem> toLogged(BossSpec spec, Snapshot snap)
 	{

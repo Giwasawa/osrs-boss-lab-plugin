@@ -6,9 +6,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import java.io.BufferedReader;
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
+import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -16,29 +14,40 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import lombok.extern.slf4j.Slf4j;
+import net.runelite.client.util.Filepath;
 
 /**
  * Appends run records to disk, one JSON object per line.
  *
- * <p>Layout, from section 2.4:
+ * <p>Layout, under the plugin's own data directory:
  * <pre>
- *   &lt;RuneLite dir&gt;/osrs-boss-lab/&lt;boss-id&gt;/runs-YYYY-MM.jsonl
- *   &lt;RuneLite dir&gt;/osrs-boss-lab/&lt;boss-id&gt;/runs-YYYY-MM.jsonl.gz   (previous months)
+ *   &lt;RuneLite dir&gt;/plugin-data/boss-lab/&lt;boss-id&gt;/runs-YYYY-MM.jsonl
+ *   &lt;RuneLite dir&gt;/plugin-data/boss-lab/&lt;boss-id&gt;/runs-YYYY-MM.jsonl.gz   (previous months)
  * </pre>
  *
- * <p>File names are generic and never contain the character name. One file per month;
- * when the month turns over, the previous one is gzipped.
+ * <p>All access goes through RuneLite's {@link Filepath}, which cannot reach outside
+ * the directory the client hands the plugin. File names are generic and never contain
+ * the character name. One file per month; when the month turns over, the previous one
+ * is gzipped.
  *
  * <p>Every method here is meant to run on RuneLite's injected background executor,
  * never on the client thread, so the game never stutters on a write.
@@ -48,12 +57,12 @@ public class JsonlWriter
 {
 	private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("yyyy-MM");
 
-	private final File bossDir;
+	private final Filepath bossDir;
 	private final Gson gson;
 
-	public JsonlWriter(File baseDir, String bossId, Gson gson)
+	public JsonlWriter(Filepath baseDir, String bossId, Gson gson)
 	{
-		this.bossDir = new File(baseDir, bossId);
+		this.bossDir = baseDir.joinSegment(bossId);
 		// Records go out with snake_case field names, which is what
 		// data/schema/run-log.schema.json defines and what the Python engine reads.
 		// Left to itself Gson would use the Java field names, and nothing downstream
@@ -64,14 +73,14 @@ public class JsonlWriter
 			.create();
 	}
 
-	public File directory()
+	public Filepath directory()
 	{
 		return bossDir;
 	}
 
-	public File currentFile()
+	public Filepath currentFile()
 	{
-		return new File(bossDir, "runs-" + MONTH.format(ZonedDateTime.now(ZoneOffset.UTC)) + ".jsonl");
+		return bossDir.joinSegment("runs-" + MONTH.format(ZonedDateTime.now(ZoneOffset.UTC)) + ".jsonl");
 	}
 
 	/**
@@ -79,26 +88,44 @@ public class JsonlWriter
 	 *
 	 * @return the file written, or null if the write failed
 	 */
-	public File append(Object record)
+	public Filepath append(Object record)
 	{
-		if (!bossDir.exists() && !bossDir.mkdirs())
-		{
-			log.warn("boss lab could not create {}", bossDir);
-			return null;
-		}
-		File target = currentFile();
+		Filepath target = currentFile();
 		String line = gson.toJson(record) + "\n";
-		try (Writer w = Files.newBufferedWriter(target.toPath(), StandardCharsets.UTF_8,
-			StandardOpenOption.CREATE, StandardOpenOption.APPEND))
+		try
 		{
-			w.write(line);
+			bossDir.createDirectories();
+			try (Writer w = target.openBufferedWriter(StandardOpenOption.CREATE, StandardOpenOption.APPEND))
+			{
+				w.write(line);
+			}
 		}
-		catch (IOException e)
+		catch (IOException | RuntimeException e)
 		{
 			log.warn("boss lab could not write {}", target, e);
 			return null;
 		}
 		return target;
+	}
+
+	/** The run files in this boss's folder. Empty when the folder is not there yet. */
+	private List<Filepath> runFiles()
+	{
+		if (!bossDir.isDirectory())
+		{
+			return Collections.emptyList();
+		}
+		try (Stream<Filepath> files = bossDir.walk(1))
+		{
+			return files
+				.filter(f -> f.isFile() && f.getFileName().startsWith("runs-"))
+				.collect(Collectors.toList());
+		}
+		catch (IOException | RuntimeException e)
+		{
+			log.warn("boss lab could not list {}", bossDir, e);
+			return Collections.emptyList();
+		}
 	}
 
 	/**
@@ -109,26 +136,26 @@ public class JsonlWriter
 	 */
 	public void rotate()
 	{
-		File[] files = bossDir.listFiles((d, n) -> n.startsWith("runs-") && n.endsWith(".jsonl"));
-		if (files == null)
+		String current = "runs-" + MONTH.format(ZonedDateTime.now(ZoneOffset.UTC)) + ".jsonl";
+		for (Filepath f : runFiles())
 		{
-			return;
-		}
-		String current = MONTH.format(ZonedDateTime.now(ZoneOffset.UTC));
-		for (File f : files)
-		{
-			if (f.getName().contains(current))
+			String name = f.getFileName();
+			if (!name.endsWith(".jsonl") || name.equals(current))
 			{
 				continue;
 			}
-			File gz = new File(f.getParentFile(), f.getName() + ".gz");
+			Filepath gz = bossDir.joinSegment(name + ".gz");
 			if (gz.exists())
 			{
 				continue;
 			}
 			if (gzip(f, gz))
 			{
-				if (!f.delete())
+				try
+				{
+					f.delete();
+				}
+				catch (IOException e)
 				{
 					log.warn("boss lab compressed {} but could not remove the original", f);
 				}
@@ -136,34 +163,44 @@ public class JsonlWriter
 		}
 	}
 
-	private boolean gzip(File from, File to)
+	private boolean gzip(Filepath from, Filepath to)
 	{
-		File tmp = new File(to.getParentFile(), to.getName() + ".part");
-		try (InputStream in = new FileInputStream(from);
-			 OutputStream out = new GZIPOutputStream(new FileOutputStream(tmp)))
+		Filepath tmp = bossDir.joinSegment(to.getFileName() + ".part");
+		try
 		{
-			byte[] buf = new byte[8192];
-			int n;
-			while ((n = in.read(buf)) > 0)
+			try (InputStream in = from.openInputStream();
+				 OutputStream out = new GZIPOutputStream(tmp.openOutputStream()))
 			{
-				out.write(buf, 0, n);
+				byte[] buf = new byte[8192];
+				int n;
+				while ((n = in.read(buf)) > 0)
+				{
+					out.write(buf, 0, n);
+				}
 			}
+			// Only publish the compressed file once it is complete, so an interrupted
+			// rotation can never leave a truncated .gz in place of real data.
+			tmp.moveTo(to);
+			return true;
 		}
-		catch (IOException e)
+		catch (IOException | RuntimeException e)
 		{
 			log.warn("boss lab could not compress {}", from, e);
-			tmp.delete();
+			discard(tmp);
 			return false;
 		}
-		// Only publish the compressed file once it is complete, so an interrupted
-		// rotation can never leave a truncated .gz in place of real data.
-		if (!tmp.renameTo(to))
+	}
+
+	private static void discard(Filepath tmp)
+	{
+		try
 		{
-			log.warn("boss lab could not finish compressing {}", from);
-			tmp.delete();
-			return false;
+			tmp.deleteIfExists();
 		}
-		return true;
+		catch (IOException | RuntimeException ignored)
+		{
+			// A leftover .part file is harmless and is overwritten next time.
+		}
 	}
 
 	/**
@@ -174,8 +211,9 @@ public class JsonlWriter
 	 * dropped, because once they are gone the figures cannot be recomputed. So a pruned
 	 * month still reports the right gp, just without the per-item detail behind it.
 	 *
-	 * <p>Rewrites are atomic: a temporary file is written and then renamed, so an
-	 * interrupted prune cannot leave a half-written log in place of real data.
+	 * <p>Rewrites are atomic: a temporary file is written and then moved over the
+	 * original, so an interrupted prune cannot leave a half-written log in place of
+	 * real data.
 	 *
 	 * <p>Called on the background executor.
 	 */
@@ -186,14 +224,14 @@ public class JsonlWriter
 			return;
 		}
 		YearMonth cutoff = YearMonth.now(ZoneOffset.UTC).minusMonths(keepMonths);
-		File[] files = bossDir.listFiles((d, n) -> n.startsWith("runs-"));
-		if (files == null)
+		for (Filepath f : runFiles())
 		{
-			return;
-		}
-		for (File f : files)
-		{
-			YearMonth month = monthOf(f.getName());
+			String name = f.getFileName();
+			if (!name.endsWith(".jsonl") && !name.endsWith(".jsonl.gz"))
+			{
+				continue;
+			}
+			YearMonth month = monthOf(name);
 			if (month == null || !month.isBefore(cutoff))
 			{
 				continue;
@@ -204,19 +242,19 @@ public class JsonlWriter
 			}
 			catch (IOException | RuntimeException e)
 			{
-				log.warn("boss lab could not prune {}, leaving it alone", f.getName(), e);
+				log.warn("boss lab could not prune {}, leaving it alone", name, e);
 			}
 		}
 	}
 
-	private void pruneFile(File f) throws IOException
+	private void pruneFile(Filepath f) throws IOException
 	{
-		boolean gz = f.getName().endsWith(".gz");
+		boolean gz = f.getFileName().endsWith(".gz");
 		List<String> out = new ArrayList<>();
 		int changed = 0;
 
 		try (BufferedReader r = new BufferedReader(new InputStreamReader(
-			gz ? new GZIPInputStream(new FileInputStream(f)) : new FileInputStream(f),
+			gz ? new GZIPInputStream(f.openInputStream()) : f.openInputStream(),
 			StandardCharsets.UTF_8)))
 		{
 			String line;
@@ -239,12 +277,7 @@ public class JsonlWriter
 					out.add(line);
 					continue;
 				}
-				if (run == null)
-				{
-					out.add(line);
-					continue;
-				}
-				if (run.has("pruned") && run.get("pruned").getAsBoolean())
+				if (run == null || (run.has("pruned") && run.get("pruned").getAsBoolean()))
 				{
 					out.add(line);
 					continue;
@@ -260,33 +293,38 @@ public class JsonlWriter
 			return;
 		}
 
-		File tmp = new File(f.getParentFile(), f.getName() + ".part");
-		try (Writer w = new java.io.BufferedWriter(new OutputStreamWriter(
-			gz ? new GZIPOutputStream(new FileOutputStream(tmp)) : new FileOutputStream(tmp),
-			StandardCharsets.UTF_8)))
+		Filepath tmp = bossDir.joinSegment(f.getFileName() + ".part");
+		try
 		{
-			for (String line : out)
+			try (Writer w = new BufferedWriter(new OutputStreamWriter(
+				gz ? new GZIPOutputStream(tmp.openOutputStream()) : tmp.openOutputStream(),
+				StandardCharsets.UTF_8)))
 			{
-				w.write(line);
-				w.write("\n");
+				for (String line : out)
+				{
+					w.write(line);
+					w.write("\n");
+				}
 			}
+			tmp.moveTo(f, StandardCopyOption.REPLACE_EXISTING);
 		}
-		if (!tmp.renameTo(f))
+		catch (IOException | RuntimeException e)
 		{
-			// On Windows a rename over an existing file can fail, so retry explicitly.
-			if (!f.delete() || !tmp.renameTo(f))
-			{
-				tmp.delete();
-				throw new IOException("could not replace " + f.getName());
-			}
+			discard(tmp);
+			throw e;
 		}
-		log.debug("boss lab pruned {} run(s) of raw detail from {}", changed, f.getName());
+		log.debug("boss lab pruned {} run(s) of raw detail from {}", changed, f.getFileName());
 	}
 
 	/** Bake the totals in, then drop the raw detail they were computed from. */
 	private void pruneRun(JsonObject run)
 	{
-		boolean died = run.has("outcome") && "death".equals(run.get("outcome").getAsString());
+		String outcome = run.has("outcome") && !run.get("outcome").isJsonNull()
+			? run.get("outcome").getAsString() : "unknown";
+		boolean died = "death".equals(outcome);
+		// Only a claim banks the loot. A run that ended any other way is not known to
+		// have kept anything, so it counts nothing rather than assuming the best.
+		boolean claimed = "claim".equals(outcome);
 		long loot = 0;
 		long supplies = 0;
 
@@ -309,7 +347,7 @@ public class JsonlWriter
 			}
 		}
 
-		long kept = died ? 0 : loot;
+		long kept = claimed ? loot : 0;
 		long lost = 0;
 		if (died)
 		{
@@ -384,49 +422,55 @@ public class JsonlWriter
 		}
 	}
 
+	private static final Pattern STARTED_AT =
+		Pattern.compile("\"started_at\":\"(\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ)\"");
+
 	/**
 	 * Runs started today, for the side panel.
 	 *
-	 * <p>Counts lines in the current month's file whose UTC start date is today. Called
-	 * on the background executor; the file is small.
+	 * <p>"Today" is the player's own day, not the UTC one: records carry UTC times, so
+	 * the local midnights are converted and the stamps compared as text, which sorts
+	 * the same as time in this format. The previous month's file is read too, since a
+	 * local day can straddle the UTC month. Called on the background executor.
 	 */
 	public int countToday()
 	{
-		File f = currentFile();
-		if (!f.exists())
-		{
-			return 0;
-		}
-		String today = DateTimeFormatter.ofPattern("yyyy-MM-dd")
-			.format(ZonedDateTime.now(ZoneOffset.UTC));
-		String needle = "\"startedAt\":\"" + today;
-		try
-		{
-			return (int) Files.lines(f.toPath(), StandardCharsets.UTF_8)
-				.filter(line -> line.contains(needle)).count();
-		}
-		catch (IOException e)
-		{
-			return 0;
-		}
+		return countBetween(
+			LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant(),
+			LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant());
 	}
 
-	/** Runs written into the current month's file, counted by lines. */
-	public int countThisMonth()
+	int countBetween(Instant from, Instant to)
 	{
-		File f = currentFile();
-		if (!f.exists())
+		DateTimeFormatter stamp =
+			DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'").withZone(ZoneOffset.UTC);
+		String lo = stamp.format(from);
+		String hi = stamp.format(to);
+		int count = 0;
+		for (String month : new String[]{MONTH.format(from.atZone(ZoneOffset.UTC)),
+			MONTH.format(to.atZone(ZoneOffset.UTC))})
 		{
-			return 0;
+			Filepath f = bossDir.joinSegment("runs-" + month + ".jsonl");
+			if (!f.exists())
+			{
+				continue;
+			}
+			try (BufferedReader r = f.openBufferedReader())
+			{
+				count += (int) r.lines().filter(line -> {
+					Matcher m = STARTED_AT.matcher(line);
+					return m.find() && m.group(1).compareTo(lo) >= 0 && m.group(1).compareTo(hi) < 0;
+				}).count();
+			}
+			catch (IOException | RuntimeException e)
+			{
+				// A count for a status panel is not worth a stack trace.
+			}
+			if (lo.substring(0, 7).equals(hi.substring(0, 7)))
+			{
+				break;
+			}
 		}
-		try
-		{
-			return (int) Files.lines(f.toPath(), StandardCharsets.UTF_8)
-				.filter(s -> !s.trim().isEmpty()).count();
-		}
-		catch (IOException e)
-		{
-			return 0;
-		}
+		return count;
 	}
 }

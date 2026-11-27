@@ -1,28 +1,41 @@
 package io.github.giwasawa.bosslab.core;
 
 import io.github.giwasawa.bosslab.core.model.BoundaryRecord;
-import io.github.giwasawa.bosslab.core.model.LoggedItem;
 import io.github.giwasawa.bosslab.core.model.RunRecord;
-import java.io.File;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.Consumer;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
+import net.runelite.api.Item;
+import net.runelite.api.ItemContainer;
+import net.runelite.api.Player;
+import net.runelite.api.WorldView;
+import net.runelite.api.coords.LocalPoint;
+import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.widgets.Widget;
+import net.runelite.client.util.Filepath;
 
 /**
  * Owns the run lifecycle and implements the only API a boss module may call.
  *
- * <p>Division of labour: a module says "this boundary just closed"; this class decides
- * what that means for the record, takes the snapshots, prices the items and hands the
- * finished record to the writer on the background executor. A module never writes a
- * file and never touches a price.
+ * <p>Division of labour: a module says "this boundary just began" or "just closed"; this
+ * class decides what that means for the record, takes the snapshots, prices the items
+ * and hands the finished record to the writer on the background executor. A module never
+ * writes a file and never touches a price.
+ *
+ * <p>A run is a sequence of boundaries. At any moment either one boundary is open, being
+ * fought, or none is and the player is between boundaries. Damage and prayer go to the
+ * open boundary; loot goes to the last one that closed, because that is the one the
+ * loot was earned in.
  *
  * <p>The run id is a random UUID fragment. It is derived from nothing about the account,
  * and no character name, account hash, or other player ever enters a record.
@@ -33,31 +46,44 @@ public class RunRecorder implements RunContext
 	private static final DateTimeFormatter UTC =
 		DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'").withZone(ZoneOffset.UTC);
 
+	/** A cap, so a mis-set capture mode cannot grow a log without bound. */
+	private static final int MAX_CAPTURED = 400;
+
 	private final Client client;
 	private final InventoryTracker tracker;
 	private final BossSpec spec;
 	private final JsonlWriter writer;
 	private final ScheduledExecutorService executor;
 	private final String pluginVersion;
-	private final Consumer<File> onWritten;
+	private final Consumer<Filepath> onWritten;
 
 	private RunRecord run;
-	private BoundaryRecord boundary;
+	/** The boundary being fought, or null between boundaries. */
+	private BoundaryRecord open;
+	/** True once a boundary has closed as a death. The run can then only end as one. */
+	private boolean died;
+
 	private InventoryTracker.Snapshot invAtBoundary;
 	private InventoryTracker.Snapshot equipAtBoundary;
 	private InventoryTracker.Snapshot pouchAtBoundary;
 
-	/** Set when a boundary closes; the gap until the next one starts is idle time. */
-	private Long idleStartedMs;
 	private long boundaryStartedMs;
 	private int boundaryStartTick;
+	/** When the last boundary closed. Idle time runs from here to the next begin. */
+	private long lastClosedMs;
+
+	/** The loot pile as last read, item id to quantity, so only additions are recorded. */
+	private Map<Integer, Integer> pile = new HashMap<>();
+
+	/** Capture mode: ids already noted in this run, so each is written once. */
+	private final Set<String> captured = new HashSet<>();
 
 	private boolean captureMode;
 	private int keepMonths;
 
 	public RunRecorder(Client client, InventoryTracker tracker, BossSpec spec,
 					   JsonlWriter writer, ScheduledExecutorService executor,
-					   String pluginVersion, Consumer<File> onWritten)
+					   String pluginVersion, Consumer<Filepath> onWritten)
 	{
 		this.client = client;
 		this.tracker = tracker;
@@ -78,7 +104,7 @@ public class RunRecorder implements RunContext
 		this.keepMonths = months;
 	}
 
-	// ---- RunContext --------------------------------------------------
+	// ---- RunContext: lifecycle ---------------------------------------
 	@Override
 	public void startRun()
 	{
@@ -86,6 +112,7 @@ public class RunRecorder implements RunContext
 		{
 			return;
 		}
+		reset();
 		run = new RunRecord();
 		run.pluginVersion = pluginVersion;
 		run.boss = spec.id;
@@ -102,31 +129,107 @@ public class RunRecorder implements RunContext
 		run.runePouchStart.addAll(tracker.toLogged(spec, pouchAtBoundary));
 
 		boundaryStartedMs = System.currentTimeMillis();
+		lastClosedMs = boundaryStartedMs;
 		boundaryStartTick = run.startTick;
-		idleStartedMs = null;
 		log.debug("boss lab: run {} started", run.runId);
+	}
+
+	@Override
+	public void beginBoundary(int index)
+	{
+		if (run == null)
+		{
+			startRun();
+		}
+		if (died || open != null)
+		{
+			return;
+		}
+		long nowMs = System.currentTimeMillis();
+		BoundaryRecord prev = lastClosed();
+		if (prev != null)
+		{
+			prev.idleS = round((nowMs - lastClosedMs) / 1000.0);
+		}
+		open = new BoundaryRecord(index);
+		open.label = spec.labelFor(index);
+		boundaryStartedMs = nowMs;
+		boundaryStartTick = client.getTickCount();
+	}
+
+	@Override
+	public void cancelBoundary()
+	{
+		if (open == null)
+		{
+			return;
+		}
+		BoundaryRecord prev = lastClosed();
+		if (prev != null)
+		{
+			prev.damageTaken += open.damageTaken;
+			prev.prayerUsed += open.prayerUsed;
+			for (String u : open.uniques)
+			{
+				if (!prev.uniques.contains(u))
+				{
+					prev.uniques.add(u);
+				}
+			}
+			// The gap never ended, so whatever was measured for it is void.
+			prev.idleS = null;
+			boundaryStartedMs = lastClosedMs;
+			if (prev.endTick != null)
+			{
+				boundaryStartTick = prev.endTick;
+			}
+		}
+		open = null;
 	}
 
 	@Override
 	public void closeBoundary(int index, String label, boolean cleared)
 	{
+		if (died)
+		{
+			return;
+		}
+		BoundaryRecord prev = lastClosed();
+		if (run != null && prev != null && cleared && prev.index == index)
+		{
+			// The same clear, announced a second way.
+			return;
+		}
+		if (run != null && prev != null && !cleared && index <= prev.index)
+		{
+			// A death is always in the boundary after the last one cleared.
+			index = prev.index + 1;
+		}
+		else if (run != null && prev != null && index < prev.index)
+		{
+			// Boundary numbers only go up within a run. One going down means a new run
+			// began without the old one being seen to end, so end it here.
+			endRun("unknown");
+		}
 		if (run == null)
 		{
-			// A boundary without a run means we joined mid-run. Open one so the rest
-			// of the run is still recorded, rather than dropping it on the floor.
+			// A boundary without a run means we joined part-way. Open one so the rest of
+			// the run is still recorded, rather than dropping it on the floor.
 			startRun();
 		}
-		BoundaryRecord b = boundary != null && boundary.index == index
-			? boundary : new BoundaryRecord(index);
+
+		BoundaryRecord b = open != null ? open : new BoundaryRecord(index);
+		b.index = index;
 		b.label = label != null ? label : spec.labelFor(index);
 		b.result = cleared ? "cleared" : "died";
 		b.startTick = boundaryStartTick;
 		b.endTick = client.getTickCount();
 		b.startedAt = iso(boundaryStartedMs);
 		b.endedAt = now();
+		long nowMs = System.currentTimeMillis();
 		if (b.durationS == null)
 		{
-			b.durationS = round((System.currentTimeMillis() - boundaryStartedMs) / 1000.0);
+			b.durationS = round((nowMs - boundaryStartedMs) / 1000.0);
 		}
 
 		InventoryTracker.Snapshot inv = tracker.inventory();
@@ -139,66 +242,114 @@ public class RunRecorder implements RunContext
 		equipAtBoundary = equip;
 		pouchAtBoundary = pouch;
 
-		if (boundary == null || boundary.index != index)
-		{
-			run.boundaries.add(b);
-		}
+		run.boundaries.add(b);
 		run.depthReached = Math.max(run.depthReached, index);
-		boundary = null;
+		open = null;
+		died = !cleared;
 
-		// The chest is up now, so idle time starts. It ends when the next delve does.
-		idleStartedMs = System.currentTimeMillis();
-		boundaryStartedMs = idleStartedMs;
+		lastClosedMs = nowMs;
+		boundaryStartedMs = nowMs;
 		boundaryStartTick = b.endTick;
 	}
 
-	/** Called when the next boundary begins, to close off the idle gap. */
-	public void beginBoundary(int index)
-	{
-		long nowMs = System.currentTimeMillis();
-		if (idleStartedMs != null && !run().boundaries.isEmpty())
-		{
-			BoundaryRecord prev = run.boundaries.get(run.boundaries.size() - 1);
-			prev.idleS = round((nowMs - idleStartedMs) / 1000.0);
-			idleStartedMs = null;
-		}
-		boundary = new BoundaryRecord(index);
-		boundary.label = spec.labelFor(index);
-		boundaryStartedMs = nowMs;
-		boundaryStartTick = client.getTickCount();
-	}
-
 	@Override
-	public void recordLoot(int itemId, int qty)
+	public void endRun(String outcome)
 	{
-		BoundaryRecord target = currentOrLast();
-		if (target == null)
+		if (run == null)
 		{
 			return;
 		}
-		target.loot.add(pricerFor(itemId, qty));
+		RunRecord finished = run;
+		finished.outcome = died ? "death" : outcome;
+		finished.endedAt = now();
+		finished.endTick = client.getTickCount();
+		// A boundary still being fought when the run ends was neither cleared nor died
+		// in, so it is not a boundary of the record.
+		reset();
+
+		if (finished.boundaries.isEmpty() && finished.unknownEvents.isEmpty())
+		{
+			// Nothing happened, so there is nothing worth a line in the log. A record
+			// with captured events but no boundaries IS worth keeping: that is what a
+			// capture-mode session looks like when no signal matched, and it carries
+			// the raw text needed to fix them.
+			return;
+		}
+		// The last boundary of a run has no idle time, by definition.
+		if (!finished.boundaries.isEmpty())
+		{
+			finished.boundaries.get(finished.boundaries.size() - 1).idleS = null;
+		}
+		if (!"death".equals(finished.outcome))
+		{
+			finished.deathFee = null;
+		}
+		if ("claim".equals(finished.outcome))
+		{
+			// Only meaningful when the loot was not banked.
+			finished.chestValueLast = null;
+		}
+
+		final int keep = keepMonths;
+		executor.execute(() -> {
+			Filepath written = writer.append(finished);
+			writer.rotate();
+			writer.prune(keep);
+			if (written != null && onWritten != null)
+			{
+				onWritten.accept(written);
+			}
+		});
+		log.debug("boss lab: run queued, outcome {}, depth {}", finished.outcome, finished.depthReached);
 	}
 
 	@Override
+	public boolean runOpen()
+	{
+		return run != null;
+	}
+
+	@Override
+	public boolean boundaryOpen()
+	{
+		return open != null;
+	}
+
+	@Override
+	public int currentBoundary()
+	{
+		return open != null ? open.index : lastClosedBoundary();
+	}
+
+	@Override
+	public int lastClosedBoundary()
+	{
+		BoundaryRecord prev = lastClosed();
+		return prev == null ? 0 : prev.index;
+	}
+
+	// ---- RunContext: what a boundary earned --------------------------
+	@Override
 	public void recordChestValue(int valueGp)
 	{
-		BoundaryRecord target = currentOrLast();
+		if (run == null)
+		{
+			return;
+		}
+		BoundaryRecord target = lastClosed();
 		if (target != null)
 		{
 			target.chestValueGp = valueGp;
 		}
-		if (run != null)
-		{
-			// Carried forward so a death, which shows no chest at all, still knows what
-			// was forfeited.
-			run.chestValueLast = valueGp;
-		}
+		// Carried forward so a death, which shows no chest at all, still knows what
+		// was forfeited.
+		run.chestValueLast = valueGp;
 	}
 
 	@Override
 	public void recordUnique(String uniqueKey)
 	{
-		BoundaryRecord target = currentOrLast();
+		BoundaryRecord target = openOrLast();
 		if (target != null && !target.uniques.contains(uniqueKey))
 		{
 			target.uniques.add(uniqueKey);
@@ -229,9 +380,9 @@ public class RunRecorder implements RunContext
 					b.durationS = durationS;
 				}
 			}
-			if (boundary != null && boundary.index == (Integer) delve)
+			if (open != null && open.index == (Integer) delve)
 			{
-				boundary.durationS = durationS;
+				open.durationS = durationS;
 			}
 		}
 	}
@@ -255,79 +406,140 @@ public class RunRecorder implements RunContext
 	}
 
 	@Override
-	public void endRun(String outcome)
+	public int recordLootPile(int inventoryId)
 	{
-		if (run == null)
+		ItemContainer container = client.getItemContainer(inventoryId);
+		if (container == null)
 		{
-			return;
+			return -1;
 		}
-		RunRecord finished = run;
-		finished.outcome = outcome;
-		finished.endedAt = now();
-		finished.endTick = client.getTickCount();
-		if (finished.boundaries.isEmpty() && finished.unknownEvents.isEmpty())
+		Map<Integer, Integer> now = new LinkedHashMap<>();
+		Item[] items = container.getItems();
+		if (items != null)
 		{
-			// Nothing happened, so there is nothing worth a line in the log. A record
-			// with captured events but no boundaries IS worth keeping: that is what a
-			// capture-mode session looks like when the chat patterns did not match,
-			// and it carries the raw text needed to fix them.
-			reset();
-			return;
-		}
-		// The last boundary of a run has no idle time, by definition.
-		if (!finished.boundaries.isEmpty())
-		{
-			finished.boundaries.get(finished.boundaries.size() - 1).idleS = null;
-		}
-		if (!"death".equals(outcome))
-		{
-			finished.deathFee = null;
-			finished.chestValueLast = null;
-		}
-		reset();
-
-		final int keep = keepMonths;
-		executor.execute(() -> {
-			File written = writer.append(finished);
-			writer.rotate();
-			writer.prune(keep);
-			if (written != null && onWritten != null)
+			for (Item item : items)
 			{
-				onWritten.accept(written);
+				if (item != null && item.getId() > 0 && item.getQuantity() > 0)
+				{
+					now.merge(item.getId(), item.getQuantity(), Integer::sum);
+				}
 			}
-		});
-		log.debug("boss lab: run queued, outcome {}, depth {}", outcome, finished.depthReached);
-	}
-
-	@Override
-	public boolean runOpen()
-	{
-		return run != null;
-	}
-
-	@Override
-	public int currentBoundary()
-	{
-		if (boundary != null)
-		{
-			return boundary.index;
 		}
-		return run == null ? 0 : run.depthReached;
+		return applyPile(now);
 	}
 
+	@Override
+	public int recordLootFromWidget(int componentId)
+	{
+		Widget w = client.getWidget(componentId);
+		if (w == null)
+		{
+			return 0;
+		}
+		Map<Integer, Integer> now = new LinkedHashMap<>();
+		collect(now, w.getDynamicChildren());
+		if (now.isEmpty())
+		{
+			collect(now, w.getChildren());
+		}
+		return applyPile(now);
+	}
+
+	private static void collect(Map<Integer, Integer> into, Widget[] children)
+	{
+		if (children == null)
+		{
+			return;
+		}
+		for (Widget child : children)
+		{
+			if (child != null && child.getItemId() > 0 && child.getItemQuantity() > 0)
+			{
+				into.merge(child.getItemId(), child.getItemQuantity(), Integer::sum);
+			}
+		}
+	}
+
+	/**
+	 * Record what the pile gained since it was last read.
+	 *
+	 * <p>The pile accumulates across a run, so a boundary's own loot is the difference
+	 * between two readings. Each addition is priced now, which is the moment the chest
+	 * showed it. Should a pile ever shrink, it is not the same pile continuing, and the
+	 * whole of it is taken as new rather than recording a negative.
+	 */
+	private int applyPile(Map<Integer, Integer> now)
+	{
+		BoundaryRecord target = lastClosed();
+		if (run == null || target == null || now.isEmpty())
+		{
+			return now.size();
+		}
+		Map<Integer, Integer> base = pile;
+		for (Map.Entry<Integer, Integer> was : pile.entrySet())
+		{
+			if (now.getOrDefault(was.getKey(), 0) < was.getValue())
+			{
+				base = new HashMap<>();
+				break;
+			}
+		}
+		for (Map.Entry<Integer, Integer> e : now.entrySet())
+		{
+			int gained = e.getValue() - base.getOrDefault(e.getKey(), 0);
+			if (gained <= 0)
+			{
+				continue;
+			}
+			target.loot.add(tracker.lootItem(spec, e.getKey(), gained));
+			// A unique is recorded the moment it shows, even if the run then dies.
+			String unique = spec.uniqueKeyForItem(e.getKey());
+			if (unique != null && !target.uniques.contains(unique))
+			{
+				target.uniques.add(unique);
+			}
+		}
+		pile = new HashMap<>(now);
+		return now.size();
+	}
+
+	// ---- RunContext: reading the game --------------------------------
 	@Override
 	public void capture(String kind, Integer id, String detail)
+	{
+		if (!captureMode || run == null || run.unknownEvents.size() >= MAX_CAPTURED)
+		{
+			return;
+		}
+		// Chat is kept line by line, since the order and repetition are the point.
+		// Everything else is an id, and seeing it once is all there is to learn.
+		if (!"chat".equals(kind) && !captured.add(kind + ":" + id + ":" + detail))
+		{
+			return;
+		}
+		run.unknownEvents.add(new RunRecord.UnknownEvent(kind, client.getTickCount(), id, detail));
+	}
+
+	@Override
+	public void captureRegion()
 	{
 		if (!captureMode || run == null)
 		{
 			return;
 		}
-		if (run.unknownEvents.size() >= 400)
+		Player local = client.getLocalPlayer();
+		LocalPoint at = local == null ? null : local.getLocalLocation();
+		if (at == null)
 		{
-			// A cap, so a mis-set capture mode cannot grow a log without bound.
 			return;
 		}
-		run.unknownEvents.add(new RunRecord.UnknownEvent(kind, client.getTickCount(), id, detail));
+		// In an instance the live coordinates are arbitrary; the template they were
+		// copied from is the stable part, and it is still only the boss area.
+		WorldPoint template = WorldPoint.fromLocalInstance(client, at);
+		if (template != null)
+		{
+			capture("region", template.getRegionID(), inInstance() ? "instance" : null);
+		}
 	}
 
 	@Override
@@ -349,9 +561,27 @@ public class RunRecorder implements RunContext
 	}
 
 	@Override
+	public boolean inInstance()
+	{
+		WorldView view = client.getTopLevelWorldView();
+		return view != null && view.isInstance();
+	}
+
+	@Override
 	public String widgetText(int componentId)
 	{
+		return text(client.getWidget(componentId));
+	}
+
+	@Override
+	public String widgetChildText(int componentId, int child)
+	{
 		Widget w = client.getWidget(componentId);
+		return w == null ? null : text(w.getChild(child));
+	}
+
+	private static String text(Widget w)
+	{
 		if (w == null || w.isHidden())
 		{
 			return null;
@@ -360,115 +590,47 @@ public class RunRecorder implements RunContext
 		return text == null || text.isEmpty() ? null : text;
 	}
 
-	@Override
-	public int recordLootFromWidget(int componentId)
-	{
-		Widget w = client.getWidget(componentId);
-		if (w == null)
-		{
-			return 0;
-		}
-		BoundaryRecord target = currentOrLast();
-		if (target == null)
-		{
-			return 0;
-		}
-		// The chest is authoritative for this boundary's loot, so replace anything
-		// inferred from the inventory diff rather than adding to it.
-		target.loot.clear();
-		int found = 0;
-		found += readInto(target, w.getDynamicChildren());
-		if (found == 0)
-		{
-			found += readInto(target, w.getChildren());
-		}
-		return found;
-	}
-
-	private int readInto(BoundaryRecord target, Widget[] children)
-	{
-		if (children == null)
-		{
-			return 0;
-		}
-		int found = 0;
-		for (Widget child : children)
-		{
-			if (child == null)
-			{
-				continue;
-			}
-			int itemId = child.getItemId();
-			int qty = child.getItemQuantity();
-			if (itemId <= 0 || qty <= 0)
-			{
-				continue;
-			}
-			target.loot.add(pricerFor(itemId, qty));
-			found++;
-		}
-		return found;
-	}
-
 	// ---- damage and prayer, fed by the plugin's event handlers --------
 	public void addDamageTaken(int amount)
 	{
-		BoundaryRecord target = currentOrLast();
+		BoundaryRecord target = openOrLast();
 		if (target != null)
 		{
-			target.damageTaken = (target.damageTaken == null ? 0 : target.damageTaken) + amount;
+			target.damageTaken += amount;
 		}
 	}
 
 	public void addPrayerUsed(int points)
 	{
-		BoundaryRecord target = currentOrLast();
+		BoundaryRecord target = openOrLast();
 		if (target != null)
 		{
-			target.prayerUsed = (target.prayerUsed == null ? 0 : target.prayerUsed) + points;
+			target.prayerUsed += points;
 		}
 	}
 
 	// ---- helpers -----------------------------------------------------
-	private RunRecord run()
+	private BoundaryRecord lastClosed()
 	{
-		return run;
-	}
-
-	private BoundaryRecord currentOrLast()
-	{
-		if (boundary != null)
+		if (run == null || run.boundaries.isEmpty())
 		{
-			return boundary;
+			return null;
 		}
-		if (run != null && !run.boundaries.isEmpty())
-		{
-			return run.boundaries.get(run.boundaries.size() - 1);
-		}
-		return null;
+		return run.boundaries.get(run.boundaries.size() - 1);
 	}
 
-	private LoggedItem pricerFor(int itemId, int qty)
+	private BoundaryRecord openOrLast()
 	{
-		return tracker.toLogged(spec, singleton(itemId, qty)).get(0);
-	}
-
-	private InventoryTracker.Snapshot singleton(int itemId, int qty)
-	{
-		InventoryTracker.Snapshot s = new InventoryTracker.Snapshot();
-		InventoryTracker.Snapshot.Entry e = new InventoryTracker.Snapshot.Entry();
-		e.qty = qty;
-		e.representativeId = itemId;
-		e.dosesPerItem = 1;
-		s.rows.put("item:" + itemId, e);
-		return s;
+		return open != null ? open : lastClosed();
 	}
 
 	private void reset()
 	{
 		run = null;
-		boundary = null;
-		idleStartedMs = null;
+		open = null;
+		died = false;
+		pile = new HashMap<>();
+		captured.clear();
 	}
 
 	private static String now()
@@ -484,13 +646,5 @@ public class RunRecorder implements RunContext
 	private static double round(double v)
 	{
 		return Math.round(v * 10.0) / 10.0;
-	}
-
-	/** For the side panel: how many runs are in this month's file. */
-	public List<String> status()
-	{
-		List<String> out = new ArrayList<>();
-		out.add(run == null ? "idle" : "recording run " + run.runId);
-		return out;
 	}
 }

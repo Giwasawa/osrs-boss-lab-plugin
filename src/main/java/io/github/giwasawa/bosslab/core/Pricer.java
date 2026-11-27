@@ -4,6 +4,7 @@ import io.github.giwasawa.bosslab.core.model.LoggedItem;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import net.runelite.api.ItemComposition;
+import net.runelite.api.gameval.ItemID;
 import net.runelite.client.game.ItemManager;
 
 /**
@@ -53,6 +54,14 @@ public class Pricer
 					LoggedItem.PriceSource.CRAFTED, noted ? Boolean.TRUE : null);
 			}
 			// Fall through rather than report 0: a crafted item valued at 0 would be wrong.
+		}
+
+		if (canonicalId == ItemID.COINS || canonicalId == ItemID.PLATINUM)
+		{
+			// Currency cannot be traded on the Grand Exchange, so the tradeability test
+			// below would call it worthless. ItemManager prices it at face value.
+			return new LoggedItem(canonicalId, qty, (int) safePrice(canonicalId),
+				LoggedItem.PriceSource.ITEM_MANAGER, noted ? Boolean.TRUE : null);
 		}
 
 		if (isUntradeable(spec, canonicalId))

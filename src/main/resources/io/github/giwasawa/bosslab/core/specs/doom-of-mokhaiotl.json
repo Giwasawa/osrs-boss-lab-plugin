@@ -49,15 +49,29 @@
  ],
  "id": "doom-of-mokhaiotl",
  "ids": {
+  "inventories": {
+   "loot_pile": 923,
+   "loot_pile_during": 935
+  },
   "npcs": {
-   "doom": null
+   "doom": 14707,
+   "doom_burrowed": 14709,
+   "doom_shielded": 14708
   },
   "objects": {
    "burrow_hole": null
   },
   "regions": [],
-  "varbits": {
-   "delve_level": null
+  "scripts": {
+   "loot_claim": 7928
+  },
+  "varbits": {},
+  "varps": {
+   "current_level_temp": 4828,
+   "last_delve_level": 4798,
+   "last_level_duration": 4804,
+   "level_start_time": 4805,
+   "total_duration": 4803
   },
   "widgets": {
    "btn_claim": 60227598,
@@ -66,6 +80,7 @@
    "loot_chest_claim_header": 60227593,
    "loot_chest_contents": 60227603,
    "loot_chest_earned_header": 60227594,
+   "loot_chest_frame": 60227586,
    "loot_chest_group": 919,
    "loot_chest_value": 60227604,
    "scoreboard_group": 920

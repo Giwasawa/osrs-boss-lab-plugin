@@ -1,5 +1,6 @@
 package io.github.giwasawa.bosslab.bosses.doom;
 
+import io.github.giwasawa.bosslab.TestFiles;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -65,7 +66,7 @@ public class CaptureModeTest
 		InventoryTracker tracker = new InventoryTracker(client, pricer);
 		BossSpec spec = BossSpec.load(gson, "doom-of-mokhaiotl");
 
-		writer = new JsonlWriter(folder.getRoot(), "doom-of-mokhaiotl", gson);
+		writer = new JsonlWriter(TestFiles.rooted(folder.getRoot()), "doom-of-mokhaiotl", gson);
 		// Run queued work inline, so the test does not race the background executor.
 		ScheduledExecutorService executor = Mockito.mock(ScheduledExecutorService.class);
 		Mockito.doAnswer(i -> {
@@ -106,7 +107,7 @@ public class CaptureModeTest
 
 	private List<String> written() throws IOException
 	{
-		File f = writer.currentFile();
+		File f = TestFiles.file(writer.currentFile());
 		return f.exists() ? Files.readAllLines(f.toPath(), StandardCharsets.UTF_8)
 			: Collections.emptyList();
 	}

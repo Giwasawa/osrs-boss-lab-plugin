@@ -7,11 +7,11 @@ Doom of Mokhaiotl is the boss implemented today. Others plug in as modules.
 
 ## What it records
 
-One JSON object per run, in `~/.runelite/osrs-boss-lab/<boss-id>/runs-YYYY-MM.jsonl`:
+One JSON object per run, in `~/.runelite/plugin-data/boss-lab/<boss-id>/runs-YYYY-MM.jsonl`:
 
 - when each delve started and ended, how long it took, and the idle time after it
 - whether the run was claimed or died in, and how deep it got
-- what the loot chest showed, item by item
+- what each delve added to the loot pile, item by item
 - supplies used, from inventory, equipment and rune pouch diffs
 - the price of every item at the moment it was recorded
 

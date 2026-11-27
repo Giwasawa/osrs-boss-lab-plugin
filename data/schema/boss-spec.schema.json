@@ -174,7 +174,10 @@
         "widgets": { "type": "object", "additionalProperties": { "type": ["integer", "null"] } },
         "varbits": { "type": "object", "additionalProperties": { "type": ["integer", "null"] } },
         "objects": { "type": "object", "additionalProperties": { "type": ["integer", "null"] } },
-        "npcs": { "type": "object", "additionalProperties": { "type": ["integer", "null"] } }
+        "npcs": { "type": "object", "additionalProperties": { "type": ["integer", "null"] } },
+        "scripts": { "type": "object", "additionalProperties": { "type": ["integer", "null"] } },
+        "inventories": { "type": "object", "additionalProperties": { "type": ["integer", "null"] } },
+        "varps": { "type": "object", "additionalProperties": { "type": ["integer", "null"] } }
       }
     }
   }

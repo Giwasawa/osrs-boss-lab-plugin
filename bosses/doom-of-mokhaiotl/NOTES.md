@@ -125,10 +125,25 @@ Specifically unconfirmed: whether a delve with no personal best yet omits the
 **2. Region ids are not in the spec, on purpose.** The wiki gives the lobby at
 `1311, 9520` with `mapID = -1`, meaning instanced. The lobby works out to region 5268,
 but the delves themselves are instanced, so their region id is not fixed and cannot be
-relied on. The plugin therefore identifies the area from chat instead: a delve line is
-unambiguous, so the module latches on when it sees one and lets go after about five
-minutes of quiet. Capture mode records the regions actually seen, so they can be added
-later as a faster first check.
+relied on. The plugin therefore identifies the area from the boss itself: the boss NPC
+appearing, the end-of-delve interface opening, or a delve line in chat. It lets go when
+the player leaves the instance. Capture mode records the template regions actually
+seen, so they can be added later as a faster first check.
+
+**2a. How a run's shape is detected, and what is still inference.** RuneLite's own loot
+tracker handles this boss, which settles the important parts: the claim is
+`ScriptID.DOM_LOOT_CLAIM` (7928), the accumulated loot is `InventoryID.DOM_LOOTPILE`
+(923), and the interface title reads "Level N Complete!". Those are used as RuneLite
+uses them. Two things are inferred and want confirming in a capture-mode run: that the
+boss NPC (14707, "Doom of Mokhaiotl" in the cache) spawns at the start of each delve,
+and that the interface closing with the run still open means the player descended. The
+plugin is written so that either being wrong degrades the timing of a delve, not the
+outcome, loot or supplies of the run.
+
+**2b. Five varps look useful and are deliberately unused.** `DOM_LAST_DELVE_LEVEL`,
+`DOM_TOTAL_DURATION`, `DOM_LAST_LEVEL_DURATION`, `DOM_LEVEL_START_TIME` and
+`DOM_CURRENT_LEVEL_TEMP` exist in the cache. Nothing confirms what they hold beyond
+their names, so capture mode records their changes and nothing reads them.
 
 **3. The loot chest widget ids are mapped. Closed 2026-11-26, no capture needed.**
 RuneLite's own `gameval` constants already carry this boss's interfaces, generated from
@@ -143,9 +158,9 @@ id packs its group in the high bits, so `60227604 >> 16` gives group 919.
 | `EARNED_LOOT_HEADER` | 60227594 | captured for the record |
 | `BTN_CLAIM` / `BTN_LEAVE` / `BTN_DESCEND` | 60227598 / 60227600 / 60227607 | the three choices |
 
-The chest is now the authoritative source for a delve's loot and replaces the figure
-inferred from the inventory diff. The read is deferred by one tick, because a widget is
-not built when `WidgetLoaded` fires and its children hold no items yet.
+The read is deferred by one tick, because a widget is not built when `WidgetLoaded`
+fires and its children hold no text or items yet. The loot itself is read from the pile
+container (see 2a), with the interface's item list only as a fallback.
 
 The value text is still parsed loosely, taking the first run of digits, because the exact
 wording is unconfirmed. An unreadable format records nothing rather than something wrong,
@@ -166,7 +181,8 @@ net on a death run is `−supplies − death_fee`. The brief's section 5 said ne
 `−supplies`; the fee is recorded separately so either reading is available.
 
 **5. The reclaim fee wording is unconfirmed.** The plugin matches a loose pattern for a
-fee figure after a death. Capture mode will show the real text, and the brief notes the
+fee figure after a death, and holds a death's record open for about thirty seconds so a
+fee line can still be attached to it. Capture mode will show the real text, and the brief notes the
 fee is reduced 75% until 20 delves are completed, which the pattern does not assume.
 
 **6. The chugging barrel is deliberately not tracked.** Out of scope per the brief. If a

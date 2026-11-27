@@ -11,34 +11,37 @@ import io.github.giwasawa.bosslab.core.InventoryTracker;
 import io.github.giwasawa.bosslab.core.JsonlWriter;
 import io.github.giwasawa.bosslab.core.RunRecorder;
 import java.awt.image.BufferedImage;
-import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
 import javax.inject.Inject;
-import javax.inject.Named;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.HitsplatID;
 import net.runelite.api.Player;
 import net.runelite.api.Skill;
+import net.runelite.api.WorldView;
 import net.runelite.api.events.ActorDeath;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.HitsplatApplied;
+import net.runelite.api.events.NpcSpawned;
+import net.runelite.api.events.ScriptPreFired;
 import net.runelite.api.events.StatChanged;
 import net.runelite.api.events.VarbitChanged;
+import net.runelite.api.events.WidgetClosed;
 import net.runelite.api.events.WidgetLoaded;
-import net.runelite.client.RuneLite;
-import net.runelite.client.RuneLiteProperties;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.NavigationButton;
+import net.runelite.client.util.Filepath;
 import net.runelite.client.util.ImageUtil;
 
 /**
@@ -63,8 +66,8 @@ import net.runelite.client.util.ImageUtil;
 @Slf4j
 @PluginDescriptor(
 	name = "Boss Lab",
-	// Required before file i/o can move to RuneLite's Filepath utility, which the
-	// Plugin Hub now expects. Changing it later would orphan a player's data folder.
+	// Names the plugin's data directory, .runelite/plugin-data/boss-lab. Changing it
+	// later would orphan a player's logs.
 	internalName = "boss-lab",
 	description = "Records boss runs to local files for later analysis. Records only; "
 		+ "shows nothing during a fight.",
@@ -72,9 +75,7 @@ import net.runelite.client.util.ImageUtil;
 )
 public class BossLabPlugin extends Plugin
 {
-	/** Folder under the RuneLite directory. Derived, never hard-coded per platform. */
-	private static final String FOLDER = "osrs-boss-lab";
-	private static final String VERSION = "0.1.0";
+	private static final String VERSION = "0.2.0";
 
 	@Inject
 	private Client client;
@@ -94,28 +95,20 @@ public class BossLabPlugin extends Plugin
 	@Inject
 	private Gson gson;
 
-	/**
-	 * Whether the client is in developer mode.
-	 *
-	 * <p>Surfaced in the panel because its absence is otherwise silent: without it the
-	 * client's own Jagex Accounts panel never loads, and nothing on screen says why.
-	 */
-	@Inject
-	@Named("developerMode")
-	private boolean developerMode;
-
 	private final List<BossModule> modules = new ArrayList<>();
 	private final List<RunRecorder> recorders = new ArrayList<>();
 	private final List<JsonlWriter> writers = new ArrayList<>();
 
-	private BossLabPanel panel;
+	private volatile BossLabPanel panel;
 	private NavigationButton navButton;
 
+	/** Set together, on the client thread. Read by the panel refresh from elsewhere. */
+	private volatile int activeIndex = -1;
 	private BossModule activeModule;
 	private RunRecorder activeRecorder;
 
 	private int lastPrayer = -1;
-	private int runsToday;
+	private volatile int runsToday;
 
 	@Provides
 	BossLabConfig provideConfig(ConfigManager configManager)
@@ -124,9 +117,11 @@ public class BossLabPlugin extends Plugin
 	}
 
 	@Override
-	protected void startUp()
+	protected void startUp() throws IOException
 	{
-		File base = new File(RuneLite.RUNELITE_DIR, FOLDER);
+		// The directory RuneLite gives this plugin. Everything written goes under it,
+		// through a path type that cannot reach anywhere else.
+		Filepath base = getPluginDirectory();
 
 		// One module per implemented boss. Adding a boss is adding to this list plus a
 		// spec; nothing in core/ names a boss.
@@ -146,49 +141,46 @@ public class BossLabPlugin extends Plugin
 		clientToolbar.addNavigation(navButton);
 
 		applyConfig();
-		refreshCounts();
 		updatePanel();
 
-		// Logged once at startup, so the session log answers the question too.
-		log.info("boss lab started: developer mode {}, launcher version {}",
-			developerMode ? "on" : "OFF", RuneLiteProperties.getLauncherVersion());
-		if (!developerMode)
-		{
-			log.warn("boss lab: developer mode is off. The client's Jagex Accounts "
-				+ "panel will not appear, so a Jagex account cannot be used.");
-		}
+		// Housekeeping that should not wait for the first run of a session: a month
+		// that ended while the client was closed still needs compressing.
+		final int keep = config.keepRawMonths();
+		final List<JsonlWriter> all = new ArrayList<>(writers);
+		executor.execute(() -> {
+			for (JsonlWriter w : all)
+			{
+				w.rotate();
+				w.prune(keep);
+			}
+		});
+		refreshCounts();
 	}
 
 	@Override
 	protected void shutDown()
 	{
 		// A run still open when the plugin stops is not thrown away.
-		for (RunRecorder r : recorders)
-		{
-			if (r.runOpen())
-			{
-				r.endRun("logout");
-			}
-		}
+		endOpenRuns("logout");
 		clientToolbar.removeNavigation(navButton);
+		navButton = null;
 		modules.clear();
 		recorders.clear();
 		writers.clear();
-		activeModule = null;
-		activeRecorder = null;
+		deactivate();
 		panel = null;
 	}
 
-	private void register(BossModule module, File base)
+	private void register(BossModule module, Filepath base)
 	{
 		BossSpec spec;
 		try
 		{
 			spec = BossSpec.load(gson, module.bossId());
 		}
-		catch (IOException e)
+		catch (IOException | RuntimeException e)
 		{
-			log.warn("boss lab: no spec for {}, skipping that boss", module.bossId(), e);
+			log.warn("boss lab: no usable spec for {}, skipping that boss", module.bossId(), e);
 			return;
 		}
 		JsonlWriter writer = new JsonlWriter(base, module.bossId(), gson);
@@ -197,11 +189,6 @@ public class BossLabPlugin extends Plugin
 		modules.add(module);
 		writers.add(writer);
 		recorders.add(recorder);
-		if (spec.pattern("delve_complete") != null && !spec.pattern("delve_complete").verified)
-		{
-			log.info("boss lab: {} has unverified chat patterns; run capture mode for a "
-				+ "few runs to confirm them", spec.name);
-		}
 	}
 
 	private void applyConfig()
@@ -213,23 +200,67 @@ public class BossLabPlugin extends Plugin
 		}
 	}
 
+	private void endOpenRuns(String outcome)
+	{
+		for (RunRecorder r : recorders)
+		{
+			if (r.runOpen())
+			{
+				r.endRun(outcome);
+			}
+		}
+	}
+
+	// ---- which boss is active ----------------------------------------
+	private void activate(int index)
+	{
+		activeModule = modules.get(index);
+		activeRecorder = recorders.get(index);
+		activeIndex = index;
+		lastPrayer = client.getBoostedSkillLevel(Skill.PRAYER);
+		activeModule.onEnterArea(activeRecorder);
+		updatePanel();
+	}
+
+	private void deactivate()
+	{
+		activeModule = null;
+		activeRecorder = null;
+		activeIndex = -1;
+		lastPrayer = -1;
+	}
+
+	private boolean active()
+	{
+		return activeModule != null && activeRecorder != null && config.loggingEnabled();
+	}
+
 	// ---- events ------------------------------------------------------
+	@Subscribe
+	public void onConfigChanged(ConfigChanged event)
+	{
+		if (!BossLabConfig.GROUP.equals(event.getGroup()))
+		{
+			return;
+		}
+		// Without this a setting only took effect after a restart, so capture mode
+		// could be switched on for a session and record nothing.
+		applyConfig();
+		updatePanel();
+	}
+
 	@Subscribe
 	public void onGameStateChanged(GameStateChanged event)
 	{
 		GameState state = event.getGameState();
 		if (state == GameState.LOGIN_SCREEN || state == GameState.HOPPING)
 		{
-			for (RunRecorder r : recorders)
+			endOpenRuns("logout");
+			if (activeModule != null)
 			{
-				if (r.runOpen())
-				{
-					r.endRun("logout");
-				}
+				activeModule.onLeaveArea(activeRecorder);
 			}
-			activeModule = null;
-			activeRecorder = null;
-			lastPrayer = -1;
+			deactivate();
 			updatePanel();
 		}
 	}
@@ -239,9 +270,13 @@ public class BossLabPlugin extends Plugin
 	{
 		if (!config.loggingEnabled())
 		{
-			if (activeRecorder != null && activeRecorder.runOpen())
+			if (activeModule != null)
 			{
-				activeRecorder.endRun("unknown");
+				// Switched off part-way: what was recorded so far is still written.
+				endOpenRuns("unknown");
+				activeModule.onLeaveArea(activeRecorder);
+				deactivate();
+				updatePanel();
 			}
 			return;
 		}
@@ -252,51 +287,40 @@ public class BossLabPlugin extends Plugin
 			return;
 		}
 
-		// Which boss, if any, the player is standing in. Nothing is recorded outside a
-		// boss area, so no location elsewhere in the game is ever seen.
-		BossModule found = null;
-		net.runelite.api.WorldView view = client.getTopLevelWorldView();
-		int[] regions = view == null ? new int[0] : view.getMapRegions();
-		for (int i = 0; i < modules.size(); i++)
+		if (activeModule == null)
 		{
-			if (modules.get(i).isInArea(local.getWorldLocation(), regions))
+			// A boss with a fixed location is found by where the player stands. Nothing
+			// is recorded outside a boss area, so no location elsewhere is ever kept.
+			WorldView view = client.getTopLevelWorldView();
+			int[] regions = view == null ? new int[0] : view.getMapRegions();
+			for (int i = 0; i < modules.size(); i++)
 			{
-				found = modules.get(i);
-				activeRecorder = recorders.get(i);
-				break;
-			}
-		}
-
-		if (found != activeModule)
-		{
-			if (activeModule != null && activeRecorder != null)
-			{
-				activeModule.onLeaveArea(activeRecorder);
-				if (activeRecorder.runOpen())
+				if (modules.get(i).isInArea(local.getWorldLocation(), regions))
 				{
-					activeRecorder.endRun("logout");
+					activate(i);
+					break;
 				}
 			}
-			activeModule = found;
-			if (found != null)
+			if (activeModule == null)
 			{
-				found.onEnterArea(activeRecorder);
+				return;
 			}
-			else
+		}
+
+		activeModule.onTick(activeRecorder);
+
+		WorldView view = client.getTopLevelWorldView();
+		int[] regions = view == null ? new int[0] : view.getMapRegions();
+		if (!activeModule.isInArea(local.getWorldLocation(), regions))
+		{
+			activeModule.onLeaveArea(activeRecorder);
+			if (activeRecorder.runOpen())
 			{
-				activeRecorder = null;
+				activeRecorder.endRun("unknown");
 			}
-			lastPrayer = -1;
+			deactivate();
 			updatePanel();
 		}
-
-		if (activeModule == null || activeRecorder == null)
-		{
-			return;
-		}
-
-		trackPrayer();
-		activeModule.onTick(activeRecorder);
 	}
 
 	@Subscribe
@@ -317,43 +341,100 @@ public class BossLabPlugin extends Plugin
 				return;
 		}
 
-		if (activeModule != null && activeRecorder != null)
+		// A boss can be instanced, so its region is not fixed and a message may be the
+		// first sign the player is there. A module that recognises its own boss
+		// latches on and takes over from here.
+		if (activeModule == null)
+		{
+			for (int i = 0; i < modules.size(); i++)
+			{
+				if (modules.get(i).probeChat(event))
+				{
+					activate(i);
+					break;
+				}
+			}
+		}
+		if (activeModule != null)
 		{
 			activeModule.onChatMessage(event, activeRecorder);
+		}
+	}
+
+	@Subscribe
+	public void onNpcSpawned(NpcSpawned event)
+	{
+		if (!config.loggingEnabled())
+		{
 			return;
 		}
-
-		// No module is active. A boss can be instanced, so its region id is not fixed
-		// and a message may be the first sign the player is there. Offer it around; a
-		// module that recognises its own boss latches on and takes over from here.
-		for (int i = 0; i < modules.size(); i++)
+		// Only the id is looked at, to recognise a boss. Nothing else about the NPC.
+		int id = event.getNpc().getId();
+		if (activeModule == null)
 		{
-			if (modules.get(i).probeChat(event))
+			for (int i = 0; i < modules.size(); i++)
 			{
-				activeModule = modules.get(i);
-				activeRecorder = recorders.get(i);
-				lastPrayer = -1;
-				activeModule.onEnterArea(activeRecorder);
-				activeModule.onChatMessage(event, activeRecorder);
-				updatePanel();
-				return;
+				if (modules.get(i).probeNpc(id, recorders.get(i)))
+				{
+					activate(i);
+					break;
+				}
 			}
+		}
+		if (activeModule != null)
+		{
+			activeModule.onNpcSpawned(id, activeRecorder);
 		}
 	}
 
 	@Subscribe
 	public void onWidgetLoaded(WidgetLoaded event)
 	{
-		if (activeModule != null && activeRecorder != null && config.loggingEnabled())
+		if (!config.loggingEnabled())
+		{
+			return;
+		}
+		if (activeModule == null)
+		{
+			for (int i = 0; i < modules.size(); i++)
+			{
+				if (modules.get(i).probeWidget(event.getGroupId(), recorders.get(i)))
+				{
+					activate(i);
+					break;
+				}
+			}
+		}
+		if (activeModule != null)
 		{
 			activeModule.onWidgetLoaded(event, activeRecorder);
 		}
 	}
 
 	@Subscribe
+	public void onWidgetClosed(WidgetClosed event)
+	{
+		// An interface that is closed only to be rebuilt at once has not gone anywhere.
+		if (active() && event.isUnload())
+		{
+			activeModule.onWidgetClosed(event.getGroupId(), activeRecorder);
+		}
+	}
+
+	@Subscribe
+	public void onScriptPreFired(ScriptPreFired event)
+	{
+		// Fires constantly, so this must stay a null check and one comparison.
+		if (activeModule != null)
+		{
+			activeModule.onScript(event.getScriptId(), activeRecorder);
+		}
+	}
+
+	@Subscribe
 	public void onVarbitChanged(VarbitChanged event)
 	{
-		if (activeModule != null && activeRecorder != null && config.loggingEnabled())
+		if (active())
 		{
 			activeModule.onVarbitChanged(event, activeRecorder);
 		}
@@ -367,7 +448,9 @@ public class BossLabPlugin extends Plugin
 			return;
 		}
 		// Only damage to the local player, so nothing about anyone else is recorded.
-		if (event.getActor() == client.getLocalPlayer())
+		// A heal arrives as a hitsplat too, and is not damage.
+		if (event.getActor() == client.getLocalPlayer()
+			&& event.getHitsplat().getHitsplatType() != HitsplatID.HEAL)
 		{
 			activeRecorder.addDamageTaken(event.getHitsplat().getAmount());
 		}
@@ -376,11 +459,7 @@ public class BossLabPlugin extends Plugin
 	@Subscribe
 	public void onActorDeath(ActorDeath event)
 	{
-		if (activeModule == null || activeRecorder == null)
-		{
-			return;
-		}
-		if (event.getActor() == client.getLocalPlayer())
+		if (active() && event.getActor() == client.getLocalPlayer())
 		{
 			activeModule.onDeath(activeRecorder);
 		}
@@ -389,17 +468,15 @@ public class BossLabPlugin extends Plugin
 	@Subscribe
 	public void onStatChanged(StatChanged event)
 	{
-		if (event.getSkill() == Skill.PRAYER)
+		if (event.getSkill() != Skill.PRAYER)
 		{
-			// Levelling or a restore resets the baseline rather than reading as a spend.
-			lastPrayer = client.getBoostedSkillLevel(Skill.PRAYER);
+			return;
 		}
-	}
-
-	private void trackPrayer()
-	{
-		int now = client.getBoostedSkillLevel(Skill.PRAYER);
-		if (lastPrayer >= 0 && now < lastPrayer)
+		// Prayer points draining is the boosted level falling. A rise is a restore or
+		// a level, and only moves the baseline.
+		int now = event.getBoostedLevel();
+		if (lastPrayer >= 0 && now < lastPrayer
+			&& activeRecorder != null && activeRecorder.runOpen())
 		{
 			activeRecorder.addPrayerUsed(lastPrayer - now);
 		}
@@ -409,9 +486,10 @@ public class BossLabPlugin extends Plugin
 	// ---- panel -------------------------------------------------------
 	private void refreshCounts()
 	{
+		final List<JsonlWriter> all = new ArrayList<>(writers);
 		executor.execute(() -> {
 			int total = 0;
-			for (JsonlWriter w : writers)
+			for (JsonlWriter w : all)
 			{
 				total += w.countToday();
 			}
@@ -420,25 +498,42 @@ public class BossLabPlugin extends Plugin
 		});
 	}
 
+	/** Safe from any thread: it reads only snapshots and the panel hops to Swing itself. */
 	private void updatePanel()
 	{
-		if (panel == null)
+		BossLabPanel p = panel;
+		if (p == null)
 		{
 			return;
 		}
-		int index = activeModule == null ? -1 : modules.indexOf(activeModule);
-		JsonlWriter writer = index >= 0 ? writers.get(index)
-			: (writers.isEmpty() ? null : writers.get(0));
-		panel.setFolder(writer == null ? null : writer.directory());
-		panel.update(
+		int index = activeIndex;
+		JsonlWriter writer = null;
+		RunRecorder recorder = null;
+		try
+		{
+			if (index >= 0)
+			{
+				writer = writers.get(index);
+				recorder = recorders.get(index);
+			}
+			else if (!writers.isEmpty())
+			{
+				writer = writers.get(0);
+			}
+		}
+		catch (RuntimeException e)
+		{
+			// The plugin was shut down between the two reads. Nothing to show.
+			return;
+		}
+		p.setFolder(writer == null ? null : writer.directory());
+		p.update(
 			config.loggingEnabled(),
-			activeRecorder != null && activeRecorder.runOpen(),
-			activeModule == null ? null : activeRecorder.spec().name,
-			writer == null ? null : writer.currentFile().getName(),
+			recorder != null && recorder.runOpen(),
+			recorder == null ? null : recorder.spec().name,
+			writer == null ? null : writer.currentFile().getFileName(),
 			runsToday,
-			config.captureMode(),
-			developerMode,
-			RuneLiteProperties.getLauncherVersion());
+			config.captureMode());
 	}
 
 	private BufferedImage loadIcon()

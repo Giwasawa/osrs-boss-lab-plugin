@@ -16,7 +16,7 @@ a stub laid out for exactly this.
 **2. A module here, `bosses/<id>/<Name>Module.java`** — implements `BossModule`. It
 decides where the boss is and what its events mean, and nothing else. It may only talk to
 the `RunContext` it is handed. Keep it small: `DoomModule` is the reference, and the
-whole of it is pattern matching plus `closeBoundary` calls.
+whole of it is turning game signals into `beginBoundary` and `closeBoundary` calls.
 
 **3. `engine/bosses/<id>.py`** — the adapter, and a line in `engine/bosses/__init__.py`.
 It turns runs and spec data into the tables the dashboard reads. `DoomAdapter` is the
@@ -33,9 +33,14 @@ A module gets a `RunContext` and that is the whole of its reach. It cannot write
 price an item, or see anything the context does not expose. That is deliberate: it keeps
 the data-only rules enforceable in one place rather than trusted in many.
 
-It may call `startRun`, `closeBoundary`, `recordLoot`, `recordChestValue`,
-`recordUnique`, `recordPb`, `recordDeepDelves`, `recordDeathFee`, `endRun`, and
-`capture` while capture mode is on.
+It may call `startRun`, `beginBoundary`, `closeBoundary`, `cancelBoundary`,
+`recordLootPile`, `recordChestValue`, `recordUnique`, `recordPb`, `recordDeepDelves`,
+`recordDeathFee`, `endRun`, and `capture` while capture mode is on.
+
+Write a module so that every signal is safe to receive twice, late, or not at all. The
+game often announces one thing two ways, and until a capture-mode run confirms the
+order, nothing should depend on it. `closeBoundary` ignores a repeated clear and
+`beginBoundary` ignores a repeated start for exactly this reason.
 
 Hard rules, from Jagex's third-party client guidelines and RuneLite's Plugin Hub rules.
 A module must not:
@@ -67,6 +72,9 @@ Do not guess them, and do not read them off a wiki page that does not state them
 
 1. Set the ids you do not know to `null` in the spec. The plugin treats `null` as "not
    known yet" and falls back to chat parsing, so it degrades rather than breaking.
+   Before that, look in RuneLite's `gameval` constants (`NpcID`, `InterfaceID`,
+   `InventoryID`, `VarPlayerID`) and in its own plugins for the boss. They are generated
+   from the game cache, and for Doom they held nearly everything.
 2. Turn on **Capture unmapped ids** in the plugin's config and play a few runs.
 3. The ids land in `unknown_events` in the run log.
 4. Put them in the spec, regenerate the resource, and turn capture mode off. It makes

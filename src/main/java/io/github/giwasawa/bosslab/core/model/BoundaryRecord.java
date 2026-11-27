@@ -11,7 +11,8 @@ import java.util.List;
  */
 public class BoundaryRecord
 {
-	public final int index;
+	/** Not final: a run joined part-way learns a boundary's real number only when it closes. */
+	public int index;
 	public String label;
 	/** "cleared" or "died". */
 	public String result = "cleared";

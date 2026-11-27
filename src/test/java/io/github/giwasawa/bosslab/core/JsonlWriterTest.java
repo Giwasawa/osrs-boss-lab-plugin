@@ -1,5 +1,6 @@
 package io.github.giwasawa.bosslab.core;
 
+import io.github.giwasawa.bosslab.TestFiles;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import java.io.File;
@@ -42,7 +43,7 @@ public class JsonlWriterTest
 	{
 		gson = new Gson();
 		base = folder.getRoot();
-		writer = new JsonlWriter(base, "doom-of-mokhaiotl", gson);
+		writer = new JsonlWriter(TestFiles.rooted(base), "doom-of-mokhaiotl", gson);
 	}
 
 	/** A run with two delves: loot of 10,000, supplies of 3,000. */
@@ -101,14 +102,14 @@ public class JsonlWriterTest
 	}
 
 	@Test
-	public void appendsOnePerLineIntoTheCurrentMonth()
+	public void appendsOnePerLineIntoTheCurrentMonth() throws IOException
 	{
 		writer.append(new int[]{1, 2});
 		writer.append(new int[]{3});
-		File f = writer.currentFile();
+		File f = TestFiles.file(writer.currentFile());
 		assertTrue(f.exists());
 		assertTrue(f.getName().startsWith("runs-"));
-		assertEquals(2, writer.countThisMonth());
+		assertEquals(2, TestFiles.lines(writer.currentFile()).size());
 	}
 
 	@Test
@@ -116,7 +117,7 @@ public class JsonlWriterTest
 	{
 		// Section 2.3: file names are generic and never contain the character name.
 		writer.append(new int[]{1});
-		String name = writer.currentFile().getName();
+		String name = TestFiles.file(writer.currentFile()).getName();
 		assertTrue(name.matches("runs-\\d{4}-\\d{2}\\.jsonl"));
 	}
 
@@ -125,7 +126,7 @@ public class JsonlWriterTest
 	{
 		writeOldMonth("runs-2020-01.jsonl", false, claimRun("old"));
 		writer.append(new int[]{1});
-		File current = writer.currentFile();
+		File current = TestFiles.file(writer.currentFile());
 
 		writer.rotate();
 
@@ -279,5 +280,23 @@ public class JsonlWriterTest
 
 		assertEquals(1_500,
 			firstRecord(f).getAsJsonObject("totals").get("loot").getAsLong());
+	}
+
+	@Test
+	public void runsTodayCountsTheWrittenFieldNameAndTheGivenWindow() throws IOException
+	{
+		// The panel's count used to look for "startedAt", which is the Java field name,
+		// in a file that holds "started_at". It could only ever say zero.
+		String month = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM")
+			.format(java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC));
+		writeOldMonth("runs-" + month + ".jsonl", false,
+			"{\"run_id\":\"a\",\"started_at\":\"" + month + "-10T02:59:59Z\"}",
+			"{\"run_id\":\"b\",\"started_at\":\"" + month + "-10T03:00:00Z\"}",
+			"{\"run_id\":\"c\",\"started_at\":\"" + month + "-10T23:30:00Z\"}",
+			"{\"run_id\":\"d\",\"started_at\":\"" + month + "-11T03:00:00Z\"}");
+
+		// A player's day at UTC-3: from 03:00Z to 03:00Z the next day.
+		java.time.Instant from = java.time.Instant.parse(month + "-10T03:00:00Z");
+		assertEquals(2, writer.countBetween(from, from.plusSeconds(86_400)));
 	}
 }

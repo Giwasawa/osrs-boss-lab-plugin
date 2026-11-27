@@ -22,9 +22,8 @@ import lombok.extern.slf4j.Slf4j;
  * and bundled as a JSON resource, so the YAML stays the single source of truth and the
  * plugin needs no YAML dependency. RuneLite already provides Gson.
  *
- * <p>Nothing here is hard-coded in Java. Game ids start null and are filled in from a
- * capture-mode log; a null id means "not known yet", so the plugin falls back to chat
- * parsing and degrades rather than breaking.
+ * <p>Nothing here is hard-coded in Java. A null game id means "not known yet", so the
+ * plugin falls back to its other signals and degrades rather than breaking.
  */
 @Slf4j
 public class BossSpec
@@ -129,6 +128,9 @@ public class BossSpec
 		public java.util.Map<String, Integer> varbits = Collections.emptyMap();
 		public java.util.Map<String, Integer> objects = Collections.emptyMap();
 		public java.util.Map<String, Integer> npcs = Collections.emptyMap();
+		public java.util.Map<String, Integer> scripts = Collections.emptyMap();
+		public java.util.Map<String, Integer> inventories = Collections.emptyMap();
+		public java.util.Map<String, Integer> varps = Collections.emptyMap();
 
 		public Integer widget(String key)
 		{
@@ -138,6 +140,33 @@ public class BossSpec
 		public Integer varbit(String key)
 		{
 			return varbits == null ? null : varbits.get(key);
+		}
+
+		public Integer script(String key)
+		{
+			return scripts == null ? null : scripts.get(key);
+		}
+
+		public Integer inventory(String key)
+		{
+			return inventories == null ? null : inventories.get(key);
+		}
+
+		/** Every mapped id in a group, with the unmapped (null) ones left out. */
+		public static Set<Integer> known(java.util.Map<String, Integer> group)
+		{
+			Set<Integer> out = new HashSet<>();
+			if (group != null)
+			{
+				for (Integer id : group.values())
+				{
+					if (id != null)
+					{
+						out.add(id);
+					}
+				}
+			}
+			return out;
 		}
 	}
 

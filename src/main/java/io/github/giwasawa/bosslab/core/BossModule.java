@@ -39,6 +39,21 @@ public interface BossModule
 		return false;
 	}
 
+	/**
+	 * Does this NPC appearing identify this boss's area? Offered while no module is
+	 * active, like {@link #probeChat}.
+	 */
+	default boolean probeNpc(int npcId, RunContext ctx)
+	{
+		return false;
+	}
+
+	/** Does this interface opening identify this boss's area? */
+	default boolean probeWidget(int groupId, RunContext ctx)
+	{
+		return false;
+	}
+
 	/** Called when the player enters the area, before any run starts. */
 	default void onEnterArea(RunContext ctx)
 	{
@@ -57,7 +72,24 @@ public interface BossModule
 	{
 	}
 
+	default void onWidgetClosed(int groupId, RunContext ctx)
+	{
+	}
+
 	default void onVarbitChanged(VarbitChanged event, RunContext ctx)
+	{
+	}
+
+	/** An NPC appeared near the player. Only its id is passed, nothing else about it. */
+	default void onNpcSpawned(int npcId, RunContext ctx)
+	{
+	}
+
+	/**
+	 * A game script is about to run. Called for every script while in the area, which
+	 * is a great many, so an implementation must be a single integer comparison.
+	 */
+	default void onScript(int scriptId, RunContext ctx)
 	{
 	}
 

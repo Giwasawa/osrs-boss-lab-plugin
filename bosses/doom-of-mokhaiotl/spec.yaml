@@ -234,21 +234,21 @@ chat_patterns:
     verified: true
 
 # ---------------------------------------------------------------- ids
-# Everything here starts null and is filled from a capture-mode log. The plugin treats a
-# null id as "not known yet" and falls back to chat parsing, so it degrades rather than
-# breaking. Nothing is hard-coded in Java.
+# Game ids, as data. Nothing is hard-coded in Java. A null id means "not known yet" and
+# the plugin degrades to its other signals rather than breaking.
+#
+# Every id below comes from RuneLite's own constants, which are generated from the game
+# cache, and a plugin test fails if any of them drifts from the client it builds against.
+# The ones marked "used by RuneLite" are also how the official client's own loot tracker
+# and screenshot plugins handle this boss, so their meaning is verified, not inferred.
 ids:
-  # These are no longer guesses. RuneLite's own gameval constants carry the Doom
-  # interfaces, generated from the game cache, so they are as authoritative as it gets
-  # and did not need a capture session to find.
-  #   source: net.runelite.api.gameval.InterfaceID$DomEndLevelUi (runelite-api 1.13.8)
-  # A component id packs the group in its high bits: group = component >> 16, so
-  # 60227584 >> 16 = 919.
-  regions: []            # still unmapped: the delves are instanced, so the plugin
-                         # identifies the area from chat. Capture mode records what it
-                         # sees here so this can become a faster first check later.
+  regions: []            # unmapped: the delves are instanced. The plugin recognises the
+                         # area by the boss appearing, the loot interface, or a delve
+                         # line, and capture mode records the template regions it sees.
   widgets:
-    loot_chest_group: 919                    # InterfaceID.DomEndLevelUi, group of every id below
+    # source: net.runelite.api.gameval.InterfaceID$DomEndLevelUi. group = component >> 16.
+    loot_chest_group: 919                    # the end-of-delve interface
+    loot_chest_frame: 60227586               # FRAME; child 1 is "Level N Complete!" (used by RuneLite)
     loot_chest_value: 60227604               # LOOT_VALUE, the "Value: X GP" text
     loot_chest_contents: 60227603            # LOOT_CONTENTS, the item list
     loot_chest_earned_header: 60227594       # EARNED_LOOT_HEADER
@@ -257,12 +257,34 @@ ids:
     btn_leave: 60227600                      # BTN_LEAVE
     btn_descend: 60227607                    # BTN_DESCEND, "Descend"
     scoreboard_group: 920                    # InterfaceID.DomScoreboard; read-only, unused
-  varbits:
-    delve_level: null    # not found in gameval; chat remains the source of truth
+  scripts:
+    # source: net.runelite.api.ScriptID.DOM_LOOT_CLAIM. Fires once the loot has been
+    # claimed (used by RuneLite's loot tracker and screenshot plugins). This is what
+    # ends a run as a claim.
+    loot_claim: 7928
+  inventories:
+    # source: net.runelite.api.gameval.InventoryID. The pile is the run's accumulated
+    # loot, which is what RuneLite's loot tracker reads at the claim.
+    loot_pile: 923                           # DOM_LOOTPILE (used by RuneLite)
+    loot_pile_during: 935                    # DOM_LOOTPILE_DURING; meaning inferred from the name
+  npcs:
+    # source: net.runelite.api.gameval.NpcID. The boss appearing is what starts a run
+    # and a delve.
+    doom: 14707                              # DOM_BOSS
+    doom_shielded: 14708                     # DOM_BOSS_SHIELDED
+    doom_burrowed: 14709                     # DOM_BOSS_BURROWED
+  varps:
+    # source: net.runelite.api.gameval.VarPlayerID. NOT used for logic: nothing confirms
+    # what they hold beyond their names. Capture mode records their changes so they can
+    # be checked against a real run and promoted later.
+    last_delve_level: 4798                   # DOM_LAST_DELVE_LEVEL
+    total_duration: 4803                     # DOM_TOTAL_DURATION
+    last_level_duration: 4804                # DOM_LAST_LEVEL_DURATION
+    level_start_time: 4805                   # DOM_LEVEL_START_TIME
+    current_level_temp: 4828                 # DOM_CURRENT_LEVEL_TEMP
+  varbits: {}
   objects:
     burrow_hole: null    # loot is claimed here; glows yellow on a unique roll
-  npcs:
-    doom: null
 
 # Noted for later, not used yet: InterfaceID$DomScoreboard (group 920) exposes per-level
 # completion counts and best times as individual components, for both the personal and

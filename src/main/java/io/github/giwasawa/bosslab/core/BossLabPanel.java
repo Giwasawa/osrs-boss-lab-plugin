@@ -3,7 +3,7 @@ package io.github.giwasawa.bosslab.core;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.GridLayout;
-import java.io.File;
+import java.io.IOException;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JLabel;
@@ -11,6 +11,7 @@ import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.PluginPanel;
+import net.runelite.client.util.Filepath;
 import net.runelite.client.util.LinkBrowser;
 
 /**
@@ -25,14 +26,13 @@ import net.runelite.client.util.LinkBrowser;
  */
 public class BossLabPanel extends PluginPanel
 {
-	private final JLabel devMode = new JLabel();
 	private final JLabel state = new JLabel();
 	private final JLabel boss = new JLabel();
 	private final JLabel file = new JLabel();
 	private final JLabel today = new JLabel();
 	private final JLabel capture = new JLabel();
 
-	private File folder;
+	private volatile Filepath folder;
 
 	public BossLabPanel()
 	{
@@ -41,7 +41,7 @@ public class BossLabPanel extends PluginPanel
 
 		JPanel rows = new JPanel(new GridLayout(0, 1, 0, 6));
 		rows.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		for (JLabel l : new JLabel[]{devMode, state, boss, file, today, capture})
+		for (JLabel l : new JLabel[]{state, boss, file, today, capture})
 		{
 			rows.add(l);
 		}
@@ -55,14 +55,21 @@ public class BossLabPanel extends PluginPanel
 		JButton open = new JButton("Open log folder");
 		open.setToolTipText("Show the folder these logs are written to");
 		open.addActionListener(e -> {
-			if (folder != null)
+			Filepath target = folder;
+			if (target == null)
 			{
-				if (!folder.exists())
-				{
-					folder.mkdirs();
-				}
-				LinkBrowser.open(folder.toString());
+				return;
 			}
+			try
+			{
+				// So the button works before the first run has been written.
+				target.createDirectories();
+			}
+			catch (IOException | RuntimeException ignored)
+			{
+				// Opening a folder that is not there shows the system's own message.
+			}
+			LinkBrowser.open(target.toString());
 		});
 		open.setPreferredSize(new Dimension(0, 30));
 
@@ -75,35 +82,16 @@ public class BossLabPanel extends PluginPanel
 		add(open, BorderLayout.CENTER);
 	}
 
-	public void setFolder(File folder)
+	public void setFolder(Filepath folder)
 	{
 		this.folder = folder;
 	}
 
 	/** Called from any thread; hops to the Swing thread itself. */
 	public void update(boolean enabled, boolean recording, String bossName,
-					   String currentFile, int runsToday, boolean capturing,
-					   boolean developerMode, String launcherVersion)
+					   String currentFile, int runsToday, boolean capturing)
 	{
 		SwingUtilities.invokeLater(() -> {
-			// Shown because a dev-mode login problem is otherwise invisible: without
-			// developer mode the client's own Jagex Accounts panel never appears, and
-			// there is nothing on screen to say why.
-			if (developerMode)
-			{
-				devMode.setText("Developer mode: on");
-				devMode.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
-			}
-			else
-			{
-				devMode.setText("<html>Developer mode: <b>off</b><br>"
-					+ (launcherVersion == null
-						? "pass --developer-mode to the client"
-						: "started by a launcher (" + launcherVersion + "),<br>"
-							+ "which disables it")
-					+ "</html>");
-				devMode.setForeground(ColorScheme.PROGRESS_ERROR_COLOR);
-			}
 			state.setText(!enabled ? "Logging: off"
 				: recording ? "Logging: recording a run" : "Logging: on, waiting");
 			boss.setText("Boss: " + (bossName == null ? "none in range" : bossName));

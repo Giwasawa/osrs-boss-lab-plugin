@@ -1,5 +1,6 @@
 package io.github.giwasawa.bosslab.core;
 
+import io.github.giwasawa.bosslab.TestFiles;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -53,7 +54,7 @@ public class WireFormatTest
 	public void setUp() throws IOException
 	{
 		gson = new Gson();
-		writer = new JsonlWriter(folder.getRoot(), "doom-of-mokhaiotl", gson);
+		writer = new JsonlWriter(TestFiles.rooted(folder.getRoot()), "doom-of-mokhaiotl", gson);
 		schema = readSchema("run-log.schema.json");
 	}
 
@@ -157,7 +158,7 @@ public class WireFormatTest
 	private JsonObject writeAndRead(RunRecord run) throws IOException
 	{
 		writer.append(run);
-		List<String> lines = Files.readAllLines(writer.currentFile().toPath(),
+		List<String> lines = Files.readAllLines(TestFiles.file(writer.currentFile()).toPath(),
 			StandardCharsets.UTF_8);
 		assertEquals(1, lines.size());
 		return gson.fromJson(lines.get(0), JsonObject.class);
@@ -177,8 +178,8 @@ public class WireFormatTest
 	{
 		File dir = new File("build/wire-sample");
 		assertTrue(dir.exists() || dir.mkdirs());
-		JsonlWriter out = new JsonlWriter(dir, "doom-of-mokhaiotl", gson);
-		File target = out.currentFile();
+		JsonlWriter out = new JsonlWriter(TestFiles.rooted(dir), "doom-of-mokhaiotl", gson);
+		File target = TestFiles.file(out.currentFile());
 		if (target.exists())
 		{
 			assertTrue(target.delete());
@@ -192,7 +193,7 @@ public class WireFormatTest
 		full.chestValueLast = null;
 		out.append(full);
 		out.append(fullRecord());
-		assertEquals(2, out.countThisMonth());
+		assertEquals(2, TestFiles.lines(out.currentFile()).size());
 	}
 
 	@Test
