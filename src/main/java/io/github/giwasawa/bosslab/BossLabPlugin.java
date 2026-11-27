@@ -75,7 +75,7 @@ import net.runelite.client.util.ImageUtil;
 )
 public class BossLabPlugin extends Plugin
 {
-	private static final String VERSION = "0.2.0";
+	private static final String VERSION = "0.2.1";
 
 	@Inject
 	private Client client;
