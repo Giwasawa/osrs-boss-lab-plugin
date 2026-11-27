@@ -1,6 +1,9 @@
 package io.github.giwasawa.bosslab;
 
 import com.google.gson.Gson;
+import java.time.temporal.ChronoUnit;
+import java.time.Instant;
+import com.google.gson.JsonObject;
 import com.google.inject.Provides;
 import io.github.giwasawa.bosslab.bosses.doom.DoomModule;
 import io.github.giwasawa.bosslab.core.BossLabConfig;
@@ -75,7 +78,7 @@ import net.runelite.client.util.ImageUtil;
 )
 public class BossLabPlugin extends Plugin
 {
-	private static final String VERSION = "0.2.1";
+	private static final String VERSION = "0.3.0";
 
 	@Inject
 	private Client client;
@@ -127,7 +130,7 @@ public class BossLabPlugin extends Plugin
 		// spec; nothing in core/ names a boss.
 		register(new DoomModule(), base);
 
-		panel = new BossLabPanel();
+		panel = new BossLabPanel(this::exportRuns);
 		BufferedImage icon = loadIcon();
 		NavigationButton.NavigationButtonBuilder b = NavigationButton.builder()
 			.tooltip("Boss Lab")
@@ -495,6 +498,36 @@ public class BossLabPlugin extends Plugin
 			}
 			runsToday = total;
 			updatePanel();
+		});
+	}
+
+	/**
+	 * Gather every logged run for the panel's "Copy run data" button.
+	 *
+	 * <p>The first line says what the text is; every line after it is a run exactly as
+	 * it sits on disk. Reading the files happens on the background executor, and the
+	 * panel puts the result on the clipboard. Nothing is sent anywhere.
+	 */
+	private void exportRuns()
+	{
+		final List<JsonlWriter> all = new ArrayList<>(writers);
+		executor.execute(() -> {
+			StringBuilder runs = new StringBuilder();
+			int count = 0;
+			for (JsonlWriter w : all)
+			{
+				count += w.exportTo(runs);
+			}
+			JsonObject header = new JsonObject();
+			header.addProperty("boss_lab_export", 1);
+			header.addProperty("plugin_version", VERSION);
+			header.addProperty("exported_at", Instant.now().truncatedTo(ChronoUnit.SECONDS).toString());
+			header.addProperty("runs", count);
+			BossLabPanel p = panel;
+			if (p != null)
+			{
+				p.copyExport(count == 0 ? null : gson.toJson(header) + "\n" + runs, count);
+			}
 		});
 	}
 

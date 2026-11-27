@@ -218,10 +218,17 @@ public class RunRecorder implements RunContext
 			startRun();
 		}
 
+		finish(index, label, cleared ? "cleared" : "died");
+		died = !cleared;
+	}
+
+	/** Put the boundary being fought, or a fresh one, into the record with a result. */
+	private void finish(int index, String label, String result)
+	{
 		BoundaryRecord b = open != null ? open : new BoundaryRecord(index);
 		b.index = index;
 		b.label = label != null ? label : spec.labelFor(index);
-		b.result = cleared ? "cleared" : "died";
+		b.result = result;
 		b.startTick = boundaryStartTick;
 		b.endTick = client.getTickCount();
 		b.startedAt = iso(boundaryStartedMs);
@@ -245,7 +252,6 @@ public class RunRecorder implements RunContext
 		run.boundaries.add(b);
 		run.depthReached = Math.max(run.depthReached, index);
 		open = null;
-		died = !cleared;
 
 		lastClosedMs = nowMs;
 		boundaryStartedMs = nowMs;
@@ -259,12 +265,17 @@ public class RunRecorder implements RunContext
 		{
 			return;
 		}
+		if (open != null && !died)
+		{
+			// Still being fought when the run ended: the player teleported out or
+			// logged off. It was neither cleared nor died in, but the time and
+			// supplies spent in it were real, so it is recorded as what it was.
+			finish(open.index, open.label, "left");
+		}
 		RunRecord finished = run;
 		finished.outcome = died ? "death" : outcome;
 		finished.endedAt = now();
 		finished.endTick = client.getTickCount();
-		// A boundary still being fought when the run ends was neither cleared nor died
-		// in, so it is not a boundary of the record.
 		reset();
 
 		if (finished.boundaries.isEmpty() && finished.unknownEvents.isEmpty())
@@ -428,45 +439,14 @@ public class RunRecorder implements RunContext
 		return applyPile(now);
 	}
 
-	@Override
-	public int recordLootFromWidget(int componentId)
-	{
-		Widget w = client.getWidget(componentId);
-		if (w == null)
-		{
-			return 0;
-		}
-		Map<Integer, Integer> now = new LinkedHashMap<>();
-		collect(now, w.getDynamicChildren());
-		if (now.isEmpty())
-		{
-			collect(now, w.getChildren());
-		}
-		return applyPile(now);
-	}
-
-	private static void collect(Map<Integer, Integer> into, Widget[] children)
-	{
-		if (children == null)
-		{
-			return;
-		}
-		for (Widget child : children)
-		{
-			if (child != null && child.getItemId() > 0 && child.getItemQuantity() > 0)
-			{
-				into.merge(child.getItemId(), child.getItemQuantity(), Integer::sum);
-			}
-		}
-	}
-
 	/**
 	 * Record what the pile gained since it was last read.
 	 *
 	 * <p>The pile accumulates across a run, so a boundary's own loot is the difference
 	 * between two readings. Each addition is priced now, which is the moment the chest
-	 * showed it. Should a pile ever shrink, it is not the same pile continuing, and the
-	 * whole of it is taken as new rather than recording a negative.
+	 * showed it. Each item is compared with the most it has ever been seen at, so a
+	 * reading that comes up short, as one taken while the interface is closing can,
+	 * neither records a loss nor makes the next full reading count everything twice.
 	 */
 	private int applyPile(Map<Integer, Integer> now)
 	{
@@ -475,22 +455,14 @@ public class RunRecorder implements RunContext
 		{
 			return now.size();
 		}
-		Map<Integer, Integer> base = pile;
-		for (Map.Entry<Integer, Integer> was : pile.entrySet())
-		{
-			if (now.getOrDefault(was.getKey(), 0) < was.getValue())
-			{
-				base = new HashMap<>();
-				break;
-			}
-		}
 		for (Map.Entry<Integer, Integer> e : now.entrySet())
 		{
-			int gained = e.getValue() - base.getOrDefault(e.getKey(), 0);
+			int gained = e.getValue() - pile.getOrDefault(e.getKey(), 0);
 			if (gained <= 0)
 			{
 				continue;
 			}
+			pile.put(e.getKey(), e.getValue());
 			target.loot.add(tracker.lootItem(spec, e.getKey(), gained));
 			// A unique is recorded the moment it shows, even if the run then dies.
 			String unique = spec.uniqueKeyForItem(e.getKey());
@@ -499,7 +471,6 @@ public class RunRecorder implements RunContext
 				target.uniques.add(unique);
 			}
 		}
-		pile = new HashMap<>(now);
 		return now.size();
 	}
 

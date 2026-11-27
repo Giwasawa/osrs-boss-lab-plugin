@@ -299,4 +299,35 @@ public class JsonlWriterTest
 		java.time.Instant from = java.time.Instant.parse(month + "-10T03:00:00Z");
 		assertEquals(2, writer.countBetween(from, from.plusSeconds(86_400)));
 	}
+
+	@Test
+	public void exportGathersEveryMonthOldestFirstIncludingCompressedOnes() throws IOException
+	{
+		writeOldMonth("runs-2020-02.jsonl", false, claimRun("b1"), "", claimRun("b2"));
+		writeOldMonth("runs-2020-01.jsonl.gz", true, claimRun("a1"));
+		// Not a log: a rotation that was interrupted must not be exported.
+		writeOldMonth("runs-2020-03.jsonl.gz.part", false, claimRun("junk"));
+		writer.append(gson.fromJson(claimRun("c1"), JsonObject.class));
+
+		StringBuilder out = new StringBuilder();
+		assertEquals(4, writer.exportTo(out));
+
+		String[] lines = out.toString().split("\n");
+		assertEquals(4, lines.length);
+		String[] ids = {"a1", "b1", "b2", "c1"};
+		for (int i = 0; i < ids.length; i++)
+		{
+			assertEquals(ids[i], gson.fromJson(lines[i], JsonObject.class).get("run_id").getAsString());
+		}
+		// The lines are the ones on disk, untouched.
+		assertEquals(claimRun("b1"), lines[1]);
+	}
+
+	@Test
+	public void exportOfAnEmptyFolderIsEmpty()
+	{
+		StringBuilder out = new StringBuilder();
+		assertEquals(0, writer.exportTo(out));
+		assertEquals(0, out.length());
+	}
 }

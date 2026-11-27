@@ -256,8 +256,10 @@
           "type": "string",
           "enum": [
             "cleared",
-            "died"
-          ]
+            "died",
+            "left"
+          ],
+          "description": "left: still being fought when the run ended, because the player teleported out or logged off."
         },
         "start_tick": {
           "type": [

@@ -35,8 +35,14 @@ public class BossLabPanel extends PluginPanel
 	private final JLabel capture = new JLabel();
 
 	private final JTextArea path = new JTextArea();
+	private final JButton export = new JButton("Copy run data");
+	private final JLabel exported = new JLabel(" ");
 
-	public BossLabPanel()
+	/**
+	 * @param onExport run when "Copy run data" is pressed; it gathers the runs off the
+	 *                 Swing thread and answers through {@link #copyExport}
+	 */
+	public BossLabPanel(Runnable onExport)
 	{
 		setLayout(new BorderLayout(0, 8));
 		setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
@@ -77,10 +83,27 @@ public class BossLabPanel extends PluginPanel
 		});
 		copy.setPreferredSize(new Dimension(0, 30));
 
+		// The same lines that are in the folder, on the clipboard, so they can be
+		// pasted somewhere without finding the folder first. The plugin sends nothing.
+		export.setToolTipText("Copy every logged run to the clipboard, as the text in the log files");
+		export.addActionListener(e -> {
+			export.setEnabled(false);
+			exported.setText("Gathering runs...");
+			onExport.run();
+		});
+		export.setPreferredSize(new Dimension(0, 30));
+		exported.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+
+		JPanel buttons = new JPanel(new GridLayout(0, 1, 0, 6));
+		buttons.setBackground(ColorScheme.DARK_GRAY_COLOR);
+		buttons.add(copy);
+		buttons.add(export);
+		buttons.add(exported);
+
 		JPanel where = new JPanel(new BorderLayout(0, 6));
 		where.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		where.add(path, BorderLayout.NORTH);
-		where.add(copy, BorderLayout.CENTER);
+		where.add(buttons, BorderLayout.CENTER);
 
 		JPanel top = new JPanel(new BorderLayout(0, 8));
 		top.setBackground(ColorScheme.DARK_GRAY_COLOR);
@@ -99,6 +122,35 @@ public class BossLabPanel extends PluginPanel
 			if (!text.equals(path.getText()))
 			{
 				path.setText(text);
+			}
+		});
+	}
+
+	/**
+	 * Put gathered run data on the clipboard and say how much there was. Called from
+	 * any thread; hops to the Swing thread itself.
+	 *
+	 * @param text the export, or null when there was nothing to copy
+	 */
+	public void copyExport(String text, int runs)
+	{
+		SwingUtilities.invokeLater(() -> {
+			export.setEnabled(true);
+			if (text == null || runs == 0)
+			{
+				exported.setText("No runs logged yet");
+				return;
+			}
+			try
+			{
+				Toolkit.getDefaultToolkit().getSystemClipboard()
+					.setContents(new StringSelection(text), null);
+				exported.setText("Copied " + runs + (runs == 1 ? " run" : " runs"));
+			}
+			catch (RuntimeException e)
+			{
+				// Another program can hold the clipboard; the files are still there.
+				exported.setText("Clipboard is busy, try again");
 			}
 		});
 	}

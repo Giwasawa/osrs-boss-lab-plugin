@@ -21,23 +21,28 @@ import net.runelite.client.util.Text;
  * number and no cap: a deep delve past 8 keeps its own number and carries the
  * scoreboard's "8+" label alongside it.
  *
- * <p>What each signal means here, and how far it can be trusted:
+ * <p>What each signal means here. All but the last two were checked against a real
+ * session's capture log on 2026-11-27:
  * <ul>
- *   <li><b>The boss appears.</b> A delve has begun, and a run if none was open. This is
- *       what lets the first delve's supplies be measured at all.</li>
- *   <li><b>The end-of-delve interface opens</b>, titled "Level N Complete!". Delve N is
- *       cleared, and the interface's loot pile says what the run has earned so far.
- *       RuneLite's own loot tracker reads the same title and the same pile.</li>
- *   <li><b>A "Delve level: N duration" line.</b> Also delve N cleared, with the game's
- *       own timing. Its wording is unconfirmed, so nothing depends on it alone.</li>
- *   <li><b>That interface closes</b> without a claim. The player descended, so the next
- *       delve has begun.</li>
+ *   <li><b>A "Delve level: N" line</b>, alone on its line. The player has dropped into
+ *       delve N. It gives the number; the fight has not started yet.</li>
+ *   <li><b>The level's start-time value changes</b> (or, for a first delve, the boss
+ *       appears). The game's own timer for the delve starts on this tick, so the delve
+ *       begins here, and a run if none was open.</li>
+ *   <li><b>A "Delve level: N duration" line.</b> Delve N is cleared, on the tick of the
+ *       kill, with the game's own timing and personal best.</li>
+ *   <li><b>The end-of-delve interface opens</b>, titled "Level N Complete!". The loot
+ *       pile behind it says what the run has earned so far. If no chat line closed the
+ *       delve, this does. RuneLite's own loot tracker reads the same title and pile.</li>
  *   <li><b>The loot-claim script runs.</b> The run ended in a claim. RuneLite's loot
  *       tracker and screenshot plugin key off the same script.</li>
  *   <li><b>The player dies.</b> The run ended in a death, in the delve being fought.</li>
+ *   <li><b>The player leaves the instance</b> with a delve still being fought. That
+ *       delve is recorded as left, with what it cost.</li>
  * </ul>
- * Clears can be announced twice, and a boss can appear when no delve is starting, so
- * every one of these is safe to receive out of order or more than once.
+ * Clears can be announced twice, the interface can be opened twice or reload after a
+ * claim, and a boss can appear when no delve is starting, so every one of these is safe
+ * to receive out of order or more than once.
  *
  * <p>The delves are instanced, so there is no fixed region to test. The module latches
  * onto the area at the first of those signals and lets go when the player is seen to
@@ -66,13 +71,28 @@ public class DoomModule implements BossModule
 	private static final Pattern GP = Pattern.compile("([0-9][0-9,\\s]*)");
 
 	/**
-	 * A reclaim fee line, should one appear. Not in the spec because it is not specific
-	 * to this boss and the wording is unconfirmed; capture mode will show the real text.
+	 * A reclaim fee line. Not in the spec because it is not specific to this boss.
+	 *
+	 * <p>The wording depends on where the money came from. Seen in game when it came
+	 * from the bank: "Payment has been taken from your bank: 1,000 x Coins". The lines
+	 * for paying from the inventory or a death coffer have not been seen, so the looser
+	 * forms stay as guesses; capture mode records whatever the game really says.
 	 */
 	private static final Pattern FEE = Pattern.compile(
-		"(?:reclaim|retrieve)[^0-9]{0,40}([0-9][0-9,]*)\\s*(?:gp|coins)"
-			+ "|([0-9][0-9,]*)\\s*(?:gp|coins)[^0-9]{0,40}(?:reclaim|retrieve)",
+		"payment has been taken[^0-9]{0,40}([0-9][0-9,]*)\\s*x?\\s*(?:gp|coins)"
+			+ "|(?:reclaim|retrieve)[^0-9]{0,40}([0-9][0-9,]*)\\s*x?\\s*(?:gp|coins)"
+			+ "|([0-9][0-9,]*)\\s*x?\\s*(?:gp|coins)[^0-9]{0,40}(?:reclaim|retrieve)",
 		Pattern.CASE_INSENSITIVE);
+
+	/**
+	 * Colour markers the game leaves in its own lines, as in
+	 * "Delve level: 1 duration: @mes_hl_red@0:43". They are not tags, so RuneLite's tag
+	 * remover leaves them, and with them in place no pattern matches.
+	 */
+	private static final Pattern MARKER = Pattern.compile("@[A-Za-z0-9_]{1,24}@");
+
+	/** "Delve level: 2", alone: the player has dropped into that delve. */
+	private static final Pattern DELVE_START = Pattern.compile("^Delve level:\\s*(\\d+)\\+?$");
 
 	private boolean inArea;
 	private int lastSeenTick;
@@ -83,6 +103,16 @@ public class DoomModule implements BossModule
 	private Set<Integer> watchedVarps = Collections.emptySet();
 	private int chestGroup = -1;
 	private int claimScript = -1;
+	private int levelStartVarp = -1;
+
+	/** The delve the game last said the player dropped into. 0 when it has not said. */
+	private int announced;
+
+	/**
+	 * True from a claim until the next delve is announced or a boss appears. The
+	 * interface loads once more after a claim, and that is not a delve of a new run.
+	 */
+	private boolean runOver;
 
 	/** True from the end-of-delve interface opening until it closes. */
 	private boolean chestOpen;
@@ -158,18 +188,20 @@ public class DoomModule implements BossModule
 		chestGroup = group == null ? -1 : group;
 		Integer script = ids.script("loot_claim");
 		claimScript = script == null ? -1 : script;
+		Integer start = ids.varps == null ? null : ids.varps.get("level_start_time");
+		levelStartVarp = start == null ? -1 : start;
 	}
 
 	/**
 	 * A message with the game's own markup removed.
 	 *
-	 * <p>Game messages arrive carrying colour and formatting tags, so matching the raw
-	 * text would fail against any line the game happens to colour.
+	 * <p>Game messages arrive carrying colour tags and colour markers, so matching the
+	 * raw text would fail against any line the game happens to colour.
 	 */
 	private static String plain(ChatMessage event)
 	{
 		String msg = event.getMessage();
-		return msg == null ? null : Text.removeTags(msg).trim();
+		return msg == null ? null : MARKER.matcher(Text.removeTags(msg)).replaceAll("").trim();
 	}
 
 	@Override
@@ -180,8 +212,10 @@ public class DoomModule implements BossModule
 		chestOpen = false;
 		chestPending = false;
 		deathTick = -1;
-		arenaIsInstance = false;
+		arenaIsInstance = ctx.inInstance();
 		outsideTicks = 0;
+		announced = 0;
+		runOver = false;
 		lastSeenTick = ctx.tick();
 
 		// While a boss is being set up, open a run straight away so captured ids have
@@ -202,15 +236,29 @@ public class DoomModule implements BossModule
 		deathTick = -1;
 		arenaIsInstance = false;
 		outsideTicks = 0;
+		announced = 0;
+		runOver = false;
 	}
 
-	// ---- the boss appearing: a delve begins --------------------------
+	/**
+	 * Whether an id may be noted in capture mode right now.
+	 *
+	 * <p>Only inside the delves. Once they are known to be instanced, anything seen
+	 * outside an instance is somewhere else: where a death or a teleport put the
+	 * player. That is not the boss area and is never recorded.
+	 */
+	private boolean mayCapture(RunContext ctx)
+	{
+		return ctx.capturing() && (!arenaIsInstance || ctx.inInstance());
+	}
+
+	// ---- a delve begins ---------------------------------------------
 	@Override
 	public void onNpcSpawned(int npcId, RunContext ctx)
 	{
 		if (!bossNpcs.contains(npcId))
 		{
-			if (ctx.capturing())
+			if (mayCapture(ctx))
 			{
 				ctx.capture("npc", npcId, null);
 			}
@@ -220,6 +268,23 @@ public class DoomModule implements BossModule
 		arenaIsInstance = ctx.inInstance();
 		outsideTicks = 0;
 
+		// The boss also appears when it changes form, and can after the kill or as the
+		// player dies. So it only begins a delve when nothing has been fought yet, or
+		// when the game has announced a delve that has not begun.
+		if (deathTick >= 0)
+		{
+			return;
+		}
+		boolean nothingFought = ctx.lastClosedBoundary() == 0 && !ctx.boundaryOpen();
+		if (nothingFought || announced > ctx.lastClosedBoundary())
+		{
+			beginDelve(ctx);
+		}
+	}
+
+	/** The fight of a delve starts now. Harmless when one is already being fought. */
+	private void beginDelve(RunContext ctx)
+	{
 		if (deathTick >= 0)
 		{
 			// A new attempt has started, so the fee line is not coming.
@@ -231,12 +296,9 @@ public class DoomModule implements BossModule
 			// The delve is over and the player has not chosen yet. Not a new delve.
 			return;
 		}
-		if (!ctx.runOpen())
-		{
-			ctx.startRun();
-		}
-		// Harmless when a delve is already open: the boss changes form mid-fight.
-		ctx.beginBoundary(ctx.lastClosedBoundary() + 1);
+		runOver = false;
+		int last = ctx.lastClosedBoundary();
+		ctx.beginBoundary(announced > last ? announced : last + 1);
 	}
 
 	// ---- the end-of-delve interface: a delve is cleared --------------
@@ -245,6 +307,11 @@ public class DoomModule implements BossModule
 	{
 		if (event.getGroupId() == chestGroup)
 		{
+			if (runOver)
+			{
+				// The interface loading again after the claim. The run is finished.
+				return;
+			}
 			lastSeenTick = ctx.tick();
 			arenaIsInstance = ctx.inInstance();
 			outsideTicks = 0;
@@ -253,7 +320,7 @@ public class DoomModule implements BossModule
 			chestLoadedTick = ctx.tick();
 			return;
 		}
-		if (ctx.capturing())
+		if (mayCapture(ctx))
 		{
 			ctx.capture("widget", event.getGroupId(), null);
 		}
@@ -272,13 +339,9 @@ public class DoomModule implements BossModule
 			chestPending = false;
 			readChest(ctx);
 		}
+		// Closing it begins nothing. The player may only have looked, and may open it
+		// again; the next delve begins when the game starts its timer.
 		chestOpen = false;
-		// A claim ends the run before the interface closes. So if a run is still open
-		// here, the player descended, and the next delve starts now.
-		if (ctx.runOpen() && deathTick < 0 && ctx.lastClosedBoundary() > 0)
-		{
-			ctx.beginBoundary(ctx.lastClosedBoundary() + 1);
-		}
 	}
 
 	/**
@@ -291,6 +354,10 @@ public class DoomModule implements BossModule
 	 */
 	private void readChest(RunContext ctx)
 	{
+		if (runOver)
+		{
+			return;
+		}
 		BossSpec.Ids ids = ctx.spec().ids;
 
 		Integer frame = ids.widget("loot_chest_frame");
@@ -310,8 +377,8 @@ public class DoomModule implements BossModule
 		{
 			if (level == last)
 			{
-				// Already closed, by the chat line or an earlier look at this chest. A
-				// delve begun since then was begun too soon.
+				// Already closed, by the chat line or an earlier look at this chest. Should
+				// a delve have been begun since, it was begun too soon.
 				ctx.cancelBoundary();
 			}
 			else
@@ -339,7 +406,13 @@ public class DoomModule implements BossModule
 		}
 	}
 
-	/** The loot pile, from whichever source has it. */
+	/**
+	 * The loot pile, from whichever container has it.
+	 *
+	 * <p>The game keeps the pile in one container while the run is going and another
+	 * once it is claimed. The interface's own item slots are not read: they hold filler
+	 * items where there is no loot, which a real session logged as drops.
+	 */
 	private void readPile(RunContext ctx, BossSpec.Ids ids)
 	{
 		String source = null;
@@ -352,15 +425,7 @@ public class DoomModule implements BossModule
 				break;
 			}
 		}
-		if (source == null)
-		{
-			Integer contents = ids.widget("loot_chest_contents");
-			if (contents != null && ctx.recordLootFromWidget(contents) > 0)
-			{
-				source = "loot_chest_contents";
-			}
-		}
-		if (ctx.capturing())
+		if (mayCapture(ctx))
 		{
 			ctx.capture("widget", chestGroup,
 				source == null ? "loot pile empty everywhere" : "loot pile read from " + source);
@@ -434,13 +499,15 @@ public class DoomModule implements BossModule
 		else
 		{
 			// One last look, so the claim is the full pile even if a chest was missed.
-			Integer pileId = ctx.spec().ids.inventory("loot_pile");
-			if (pileId != null)
-			{
-				ctx.recordLootPile(pileId);
-			}
+			readPile(ctx, ctx.spec().ids);
 		}
+		// A claim is made from the interface, so no delve is being fought. Should one
+		// have been begun by mistake, it is not a delve the player left.
+		ctx.cancelBoundary();
 		ctx.endRun("claim");
+		runOver = true;
+		chestOpen = false;
+		announced = 0;
 	}
 
 	// ---- death -------------------------------------------------------
@@ -461,6 +528,7 @@ public class DoomModule implements BossModule
 		lastSeenTick = ctx.tick();
 		chestPending = false;
 		chestOpen = false;
+		announced = 0;
 	}
 
 	// ---- every tick --------------------------------------------------
@@ -480,7 +548,7 @@ public class DoomModule implements BossModule
 			deathTick = -1;
 		}
 
-		if (ctx.capturing() && ctx.runOpen())
+		if (mayCapture(ctx) && ctx.runOpen())
 		{
 			ctx.captureRegion();
 		}
@@ -511,6 +579,7 @@ public class DoomModule implements BossModule
 	{
 		if (ctx.runOpen())
 		{
+			// A delve still being fought is recorded by the core as one the player left.
 			ctx.endRun("unknown");
 		}
 		onLeaveArea(ctx);
@@ -528,7 +597,9 @@ public class DoomModule implements BossModule
 		lastSeenTick = ctx.tick();
 		BossSpec spec = ctx.spec();
 
-		if (ctx.capturing())
+		// After a death the player stands outside the delves, and the fee line arrives
+		// there, so game messages are still noted while one is awaited.
+		if (mayCapture(ctx) || (ctx.capturing() && deathTick >= 0))
 		{
 			// Record the exact wording of every game message in the area while setting
 			// up, matched or not. A pattern that matches the wrong thing is as much a
@@ -538,6 +609,27 @@ public class DoomModule implements BossModule
 			ctx.capture("chat", null, event.getMessage());
 		}
 
+		Matcher start = DELVE_START.matcher(msg);
+		if (start.matches())
+		{
+			if (deathTick >= 0)
+			{
+				// Back in for another attempt, so the fee line is not coming.
+				ctx.endRun("death");
+				deathTick = -1;
+			}
+			try
+			{
+				announced = Integer.parseInt(start.group(1));
+			}
+			catch (NumberFormatException e)
+			{
+				announced = 0;
+			}
+			runOver = false;
+			return;
+		}
+
 		if (deathTick >= 0)
 		{
 			Matcher fee = FEE.matcher(msg);
@@ -545,7 +637,8 @@ public class DoomModule implements BossModule
 			{
 				try
 				{
-					String figure = fee.group(1) != null ? fee.group(1) : fee.group(2);
+					String figure = fee.group(1) != null ? fee.group(1)
+						: fee.group(2) != null ? fee.group(2) : fee.group(3);
 					ctx.recordDeathFee(Integer.parseInt(figure.replace(",", "")));
 				}
 				catch (NumberFormatException ignored)
@@ -653,13 +746,23 @@ public class DoomModule implements BossModule
 		return false;
 	}
 
-	// ---- capture mode: values worth checking against a real run ------
+	// ---- the game's own timer for the delve starting ------------------
 	@Override
 	public void onVarbitChanged(VarbitChanged event, RunContext ctx)
 	{
-		if (ctx.capturing() && watchedVarps.contains(event.getVarpId()))
+		int varp = event.getVarpId();
+		if (varp == levelStartVarp && varp >= 0 && !runOver)
 		{
-			ctx.capture("varp", event.getVarpId(), Integer.toString(event.getValue()));
+			// The value is the game clock at the moment the delve's timer started. In
+			// a real session it changed on exactly that tick for every delve, and the
+			// "duration" line that followed matched the gap to the tick.
+			lastSeenTick = ctx.tick();
+			beginDelve(ctx);
+		}
+		// The other values are noted for checking against a real run, nothing more.
+		if (mayCapture(ctx) && watchedVarps.contains(varp))
+		{
+			ctx.capture("varp", varp, Integer.toString(event.getValue()));
 		}
 	}
 

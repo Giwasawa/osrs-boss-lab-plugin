@@ -206,9 +206,11 @@ chat_patterns:
   - key: delve_complete
     pattern: '^Delve level:\s*(?P<delve>\d+)\s+duration:\s*(?P<duration>\d+:\d\d(?:\.\d+)?)\.(?:\s*Personal best:\s*(?P<pb>\d+:\d\d(?:\.\d+)?))?'
     example: "Delve level: 7 duration: 2:23. Personal best: 2:23"
-    verified: false
+    verified: true
     note: >-
-      Optional fractional seconds cover RuneLite's "Enable precise timing" setting, which
+      Seen in game 2026-11-27, on the tick of the kill. The game colours the times with
+      a marker, "duration: @mes_hl_red@0:43</col>", which the plugin strips before
+      matching. A second line follows it, "Total duration: m:ss". Optional fractional seconds cover RuneLite's "Enable precise timing" setting, which
       shows milliseconds. The personal best clause is optional because a delve with no PB
       yet may omit it; capture mode will confirm.
 
@@ -274,9 +276,12 @@ ids:
     doom_shielded: 14708                     # DOM_BOSS_SHIELDED
     doom_burrowed: 14709                     # DOM_BOSS_BURROWED
   varps:
-    # source: net.runelite.api.gameval.VarPlayerID. NOT used for logic: nothing confirms
-    # what they hold beyond their names. Capture mode records their changes so they can
-    # be checked against a real run and promoted later.
+    # source: net.runelite.api.gameval.VarPlayerID. Checked against a real session on
+    # 2026-11-27. level_start_time changes on the tick a delve's timer starts, and the
+    # plugin begins the delve there. last_level_duration and total_duration are in game
+    # ticks and are set on the kill. last_delve_level and current_level_temp count from
+    # zero. Only level_start_time is used for logic; the rest are recorded in capture
+    # mode.
     last_delve_level: 4798                   # DOM_LAST_DELVE_LEVEL
     total_duration: 4803                     # DOM_TOTAL_DURATION
     last_level_duration: 4804                # DOM_LAST_LEVEL_DURATION

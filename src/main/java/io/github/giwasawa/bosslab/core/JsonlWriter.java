@@ -129,6 +129,51 @@ public class JsonlWriter
 	}
 
 	/**
+	 * Append every logged run, oldest month first, one JSON object per line.
+	 *
+	 * <p>This is the side panel's "Copy run data": the same lines that are on disk,
+	 * compressed months included, gathered so the player never has to find the folder.
+	 * Nothing is added to a line and nothing leaves the machine here. Called on the
+	 * background executor.
+	 *
+	 * @return how many runs were appended
+	 */
+	public int exportTo(StringBuilder out)
+	{
+		List<Filepath> files = runFiles().stream()
+			.filter(f -> f.getFileName().endsWith(".jsonl") || f.getFileName().endsWith(".jsonl.gz"))
+			// "runs-2026-10.jsonl.gz" sorts before "runs-2026-11.jsonl": oldest first.
+			.sorted((a, b) -> a.getFileName().compareTo(b.getFileName()))
+			.collect(Collectors.toList());
+		int count = 0;
+		for (Filepath f : files)
+		{
+			boolean gz = f.getFileName().endsWith(".gz");
+			try (BufferedReader r = new BufferedReader(new InputStreamReader(
+				gz ? new GZIPInputStream(f.openInputStream()) : f.openInputStream(),
+				StandardCharsets.UTF_8)))
+			{
+				String line;
+				while ((line = r.readLine()) != null)
+				{
+					line = line.trim();
+					if (!line.isEmpty())
+					{
+						out.append(line).append('\n');
+						count++;
+					}
+				}
+			}
+			catch (IOException | RuntimeException e)
+			{
+				// One unreadable month should not cost the player the others.
+				log.warn("boss lab could not read {} for export", f, e);
+			}
+		}
+		return count;
+	}
+
+	/**
 	 * Gzip any month that is not the current one and is not compressed yet.
 	 *
 	 * <p>Called on the background executor, at startup and after each write, so a long

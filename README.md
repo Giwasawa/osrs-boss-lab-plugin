@@ -22,8 +22,8 @@ Roughly 5 KB per run, or 2.9 KB once older months are pruned to summaries.
 **It never helps you fight.** No overlay, no timer, no counter, no cue, no prayer hint,
 no attack prediction, no highlighting. It adds no menu entries, changes no menus,
 generates no input, automates nothing, and records nothing about other players. The
-only interface is a side panel showing logging status and a button that opens the log
-folder.
+only interface is a side panel showing logging status and where the log folder is, with
+one button that copies that path and one that copies your logged runs to the clipboard.
 
 **It makes no network requests.** Prices come from RuneLite's `ItemManager`, a local
 lookup in the table RuneLite maintains by itself, so this plugin adds zero requests to

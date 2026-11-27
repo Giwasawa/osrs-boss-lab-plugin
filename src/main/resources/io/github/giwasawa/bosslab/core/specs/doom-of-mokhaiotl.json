@@ -5,7 +5,7 @@
   {
    "key": "delve_complete",
    "pattern": "^Delve level:\\s*(?<delve>\\d+)\\s+duration:\\s*(?<duration>\\d+:\\d\\d(?:\\.\\d+)?)\\.(?:\\s*Personal best:\\s*(?<pb>\\d+:\\d\\d(?:\\.\\d+)?))?",
-   "verified": false
+   "verified": true
   },
   {
    "key": "run_complete",

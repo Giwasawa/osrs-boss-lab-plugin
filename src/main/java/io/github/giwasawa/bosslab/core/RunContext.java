@@ -116,6 +116,4 @@ public interface RunContext
 	 */
 	int recordLootPile(int inventoryId);
 
-	/** As {@link #recordLootPile}, reading the pile from a widget's item children. */
-	int recordLootFromWidget(int componentId);
 }
