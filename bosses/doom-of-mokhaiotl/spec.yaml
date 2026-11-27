@@ -1,0 +1,302 @@
+# Doom of Mokhaiotl — boss spec
+#
+# Validated against data/schema/boss-spec.schema.json.
+# Rate, quantity and tradeability data from the Old School RuneScape Wiki, CC BY-SA.
+# Every numeric value carries a `source`. Nothing here is guessed: values that could
+# not be verified are null and marked, so a gap is visible rather than silent.
+
+id: doom-of-mokhaiotl
+name: Doom of Mokhaiotl
+version: "2026-11-26"
+status: implemented
+wiki: https://oldschool.runescape.wiki/w/Doom_of_Mokhaiotl
+licence_note: >-
+  Drop rates, quantities, multipliers and tradeability flags are taken from the Old School
+  RuneScape Wiki and are available under CC BY-SA. Verified 2026-11-26 against the page
+  wikitext via oldschool.runescape.wiki/api.php.
+
+run:
+  definition: >-
+    One run starts when the player enters the first delve and ends when they claim the loot
+    and leave, die, or log out. A run has many delves; the player chooses how deep to push.
+  unit: delve
+  typical_minutes: 15.0          # the author's own cycle for a delve-8 run; the engine's --cycle default
+  commons_per_run_gp: 429000     # expected commons through delve 8, see legacy.commons_m
+  supplies_per_run_gp: 70000     # legacy estimate, replaced per-run by real logs once they exist
+  max_depth: null                # runs can go arbitrarily deep; global record is delve 260
+
+boundaries:
+  kind: depth
+  rate_cap_at: 9
+  scoreboard_cap_label: "8+"
+  # Deep delves past 8 all roll at the delve 9 row. The scoreboard shows them in one
+  # "Level 8+" bucket, so lifetime odds treat that count as delve 9 rolls.
+  quantity_multiplier:
+    reference: 3
+    formula: "Q_n = Q_3 + trunc(Q_3 * M_n); trunc discards the fraction, towards zero"
+    source: "https://oldschool.runescape.wiki/w/Doom_of_Mokhaiotl — mechanics table, quantity multiplier column"
+    by_boundary:
+      1: -0.5
+      2: -0.35
+      3: 0.0
+      4: 0.05
+      5: 0.1
+      6: 0.12
+      7: 0.14
+      8: 0.17
+      9: 0.2     # the ">8" row; applies to every delve past 8
+
+# ---------------------------------------------------------------- uniques
+# Per-delve individual rates. One in N per completion of that delve.
+# Delve 1 rolls no uniques. Rates stop improving at delve 9.
+uniques:
+  - key: cloth
+    name: Mokhaiotl cloth
+    item_id: 31109
+    is_pet: false
+    min_boundary: 2
+    rates: { 2: 2500, 3: 2000, 4: 1350, 5: 810, 6: 765, 7: 720, 8: 630, 9: 540 }
+    source: "Doom of Mokhaiotl#Unique rates — 'delve level 2 and deeper; 1/2,500 to 1/540'"
+
+  - key: eye
+    name: Eye of Ayak
+    item_id: 31115          # the uncharged staff, which is what drops
+    is_pet: false
+    min_boundary: 3
+    rates: { 3: 2000, 4: 1350, 5: 810, 6: 765, 7: 720, 8: 630, 9: 540 }
+    source: "Doom of Mokhaiotl#Unique rates — 'delve level 3 and deeper; 1/2,000 to 1/540'"
+    note: >-
+      The wiki's unique-rate table calls it "Eye of Ayak"; the item page title is
+      "Eye of Ayak (uncharged)". Renamed from "Eye of ayak" in the 19 August 2026
+      update. Tradeable only while fully uncharged (31115). The charged staff (31113) is untradeable,
+      so a charged one must not be valued from its own price.
+
+  - key: treads
+    name: Avernic treads
+    item_id: 31088
+    is_pet: false
+    min_boundary: 4
+    rates: { 4: 1350, 5: 810, 6: 765, 7: 720, 8: 630, 9: 540 }
+    source: "Doom of Mokhaiotl#Unique rates — 'delve level 4 and deeper; 1/1,350 to 1/540'"
+    note: >-
+      Tradeable as dropped, but becomes untradeable as soon as the first boot upgrade is
+      applied. Upgrading costs 4,000 demon tears per pair, 12,000 for all three.
+
+  - key: pet
+    name: Dom
+    item_id: 31130
+    is_pet: true
+    min_boundary: 6
+    rates: { 6: 1000, 7: 750, 8: 500, 9: 250 }
+    source: "Doom of Mokhaiotl — 'Other' drop line footnote; Dom page confirms delve 6 minimum"
+    note: >-
+      Untradeable. Pet progress is tracked by total levels completed, not kill count.
+      Multiple Doms in one delve still only add 1 to the collection log.
+
+# ---------------------------------------------------------------- commons
+# The regular loot table. ONE roll per delve completed.
+# Quantities are the wiki's delve-3 figures and scale by boundaries.quantity_multiplier.
+commons:
+  - { item_id: 1149,  name: Dragon med helm,    qty_min: 1,   qty_max: 1,    rate: "5/104",  noted: true }
+  - { item_id: 4087,  name: Dragon platelegs,   qty_min: 2,   qty_max: 4,    rate: "1/104",  noted: true }
+  - { item_id: 1407,  name: Mystic earth staff, qty_min: 1,   qty_max: 1,    rate: "5/104",  noted: true }
+  - { item_id: 1275,  name: Rune pickaxe,       qty_min: 1,   qty_max: 3,    rate: "5/104",  noted: true }
+  - { item_id: 560,   name: Death rune,         qty_min: 50,  qty_max: 70,   rate: "5/104" }
+  - { item_id: 562,   name: Chaos rune,         qty_min: 50,  qty_max: 70,   rate: "5/104" }
+  - { item_id: 557,   name: Earth rune,         qty_min: 500, qty_max: 1000, rate: "5/104" }
+  - { item_id: 554,   name: Fire rune,          qty_min: 500, qty_max: 1000, rate: "5/104" }
+  - { item_id: 2,     name: Steel cannonball,   qty_min: 200, qty_max: 600,  rate: "5/104" }
+  - { item_id: 9342,  name: Onyx bolts,         qty_min: 5,   qty_max: 15,   rate: "5/104" }
+  - { item_id: 453,   name: Coal,               qty_min: 15,  qty_max: 50,   rate: "5/104",  noted: true }
+  - { item_id: 444,   name: Gold ore,           qty_min: 20,  qty_max: 60,   rate: "5/104",  noted: true }
+  - { item_id: 451,   name: Runite ore,         qty_min: 3,   qty_max: 6,    rate: "5/104",  noted: true }
+  - { item_id: 22869, name: Celastrus seed,     qty_min: 1,   qty_max: 1,    rate: "3/104" }
+  - { item_id: 5295,  name: Ranarr seed,        qty_min: 1,   qty_max: 3,    rate: "2/104" }
+  - { item_id: 5317,  name: Spirit seed,        qty_min: 1,   qty_max: 1,    rate: "3/104",  note: "untradeable, 0 gp" }
+  - { item_id: 30771, name: Aether catalyst,    qty_min: 151, qty_max: 400,  rate: "5/104" }
+  - { item_id: 11232, name: Dragon dart tip,    qty_min: 30,  qty_max: 90,   rate: "5/104" }
+  - { item_id: 383,   name: Raw shark,          qty_min: 20,  qty_max: 35,   rate: "10/312", noted: true, note: "wiki states 5/104 x 2/3" }
+  - { item_id: 30900, name: Shark lure,         qty_min: 40,  qty_max: 70,   rate: "5/312",  note: "wiki states 5/104 x 1/3; even quantities only, on wave 3" }
+  - { item_id: 29378, name: Sun-kissed bones,   qty_min: 18,  qty_max: 75,   rate: "5/104",  note: "untradeable, 0 gp" }
+  - { item_id: 30105, name: Tooth half of key (moon key), qty_min: 1, qty_max: 1, rate: "1/104", note: "untradeable, 0 gp. NOT the ordinary tooth half of key (985), which is tradeable." }
+  - { item_id: 31111, name: Demon tear,         qty_min: 100, qty_max: 300,  rate: "7/104" }
+  - { item_id: 31099, name: Mokhaiotl waystone, qty_min: 1,   qty_max: 2,    rate: "7/104" }
+  - { item_id: null,  name: Clue scroll (elite), qty_min: 1,  qty_max: 1,    rate: "1/50",   note: "1/75 at delve 1 and 2, 1/50 from delve 3. Item id varies by clue instance, so null here; untradeable, 0 gp." }
+
+source_commons: "https://oldschool.runescape.wiki/w/Doom_of_Mokhaiotl — drop table, quantities stated for delve level 3"
+
+# ---------------------------------------------------------------- guaranteed
+guaranteed:
+  - item_id: 31111
+    name: Demon tear
+    source: >-
+      Doom of Mokhaiotl — tertiary drop plus the mechanics table 'Guaranteed demon tears'
+      column. Guaranteed from delve 3: 50 tears, plus 10 per further delve, capped at 100
+      from delve 8 on.
+    by_boundary:
+      1: 0
+      2: 0
+      3: 50
+      4: 60
+      5: 70
+      6: 80
+      7: 90
+      8: 100
+      9: 100   # the ">8" row; every deep delve gives 100
+    note: >-
+      A player carrying an Eye of Ayak silently gains 10-20 extra charges per floor cleared,
+      with no game message. The plugin cannot see this, so tear counts from the eye are not
+      tracked. Only one eye is charged if several are carried.
+
+# ---------------------------------------------------------------- valuation
+# Order of checks when valuing an item: crafted_value first, then the untradeable test,
+# then ItemManager's price. See section 4.1 of the brief.
+
+crafted_value:
+  - key: cloth
+    item_id: 31109
+    formula: "confliction gauntlets - tormented bracelet - 10,000 x demon tear - GE tax (2%, capped 5,000,000)"
+    output: { item_id: 31106, name: Confliction gauntlets }
+    subtract:
+      - { item_id: 19544, name: Tormented bracelet, qty: 1 }
+      - { item_id: 31111, name: Demon tear, qty: 10000 }
+    ge_tax: { rate: 0.02, cap: 5000000 }
+    source: >-
+      Confliction gauntlets Recipe template: tormented bracelet x1 + Mokhaiotl cloth x1 +
+      demon tear x10,000, needing Crafting 83 and Smithing 70, done in a bank, not reversible.
+    note: >-
+      The cloth is untradeable on its own, so ItemManager returns 0 for it. It must NOT be
+      valued at 0. Each part is priced at the moment of the event, so the figure is fixed
+      in the log and never revalued.
+
+untradeable_zero_value:
+  - item_id: 31109
+    name: Mokhaiotl cloth
+    source: "Mokhaiotl cloth — Infobox Item tradeable = No (id 31109)"
+    note: "Listed for completeness, but crafted_value takes precedence, so it is never 0 gp."
+  - item_id: 5317
+    name: Spirit seed
+    source: "Spirit seed — Infobox Item tradeable = No (id 5317), verified 2026-11-26"
+  - item_id: 29378
+    name: Sun-kissed bones
+    source: "Sun-kissed bones — Infobox Item tradeable = No (id 29378), verified 2026-11-26"
+  - item_id: 30105
+    name: Tooth half of key (moon key)
+    source: "Tooth half of key (moon key) — Infobox Item tradeable = No (id 30105), verified 2026-11-26"
+    note: >-
+      Distinct item from the ordinary tooth half of key (985), which IS tradeable.
+      Valuing the wrong one would quietly inflate every run.
+  - item_id: null
+    name: Clue scroll (elite)
+    source: "Clue scroll (elite) — Infobox Item tradeable = No, verified 2026-11-26"
+    note: "Item id varies by clue instance, so matched by name rather than id."
+  - item_id: 31130
+    name: Dom
+    source: "Dom — Infobox Item tradeable = No (id 31130)"
+  - item_id: 31113
+    name: Eye of Ayak (charged)
+    source: "Eye of Ayak — the charged variant (31113) has tradeable = No"
+    note: "The uncharged staff (31115) is tradeable and is what drops."
+
+# ---------------------------------------------------------------- chat patterns
+# The wiki does not document these lines anywhere. The three below are transcribed from
+# the author's own game. They start verified: false and are confirmed by a capture-mode log
+# before the engine trusts them. Keeping them here means a wording change is a data edit.
+chat_patterns:
+  - key: delve_complete
+    pattern: '^Delve level:\s*(?P<delve>\d+)\s+duration:\s*(?P<duration>\d+:\d\d(?:\.\d+)?)\.(?:\s*Personal best:\s*(?P<pb>\d+:\d\d(?:\.\d+)?))?'
+    example: "Delve level: 7 duration: 2:23. Personal best: 2:23"
+    verified: false
+    note: >-
+      Optional fractional seconds cover RuneLite's "Enable precise timing" setting, which
+      shows milliseconds. The personal best clause is optional because a delve with no PB
+      yet may omit it; capture mode will confirm.
+
+  - key: run_complete
+    pattern: '^Delve level\s*1\s*-\s*8\s+duration:\s*(?P<duration>\d+:\d\d(?:\.\d+)?)\.(?:\s*Personal best:\s*(?P<pb>\d+:\d\d(?:\.\d+)?))?'
+    example: "Delve level 1 - 8 duration: 5:54. Personal best: 5:40"
+    verified: false
+
+  - key: deep_delves
+    pattern: '^Deep delves completed:\s*(?P<count>\d+)'
+    example: "Deep delves completed: 3"
+    verified: false
+
+  - key: pet
+    pattern: "^You have a funny feeling like you're being followed"
+    example: "You have a funny feeling like you're being followed."
+    verified: true
+    note: "Exact text from the Dom page. The backpack variant is 'You feel something weird sneaking into your backpack.'"
+
+  - key: pet_backpack
+    pattern: '^You feel something weird sneaking into your backpack'
+    example: "You feel something weird sneaking into your backpack."
+    verified: true
+
+# ---------------------------------------------------------------- ids
+# Everything here starts null and is filled from a capture-mode log. The plugin treats a
+# null id as "not known yet" and falls back to chat parsing, so it degrades rather than
+# breaking. Nothing is hard-coded in Java.
+ids:
+  # These are no longer guesses. RuneLite's own gameval constants carry the Doom
+  # interfaces, generated from the game cache, so they are as authoritative as it gets
+  # and did not need a capture session to find.
+  #   source: net.runelite.api.gameval.InterfaceID$DomEndLevelUi (runelite-api 1.13.8)
+  # A component id packs the group in its high bits: group = component >> 16, so
+  # 60227584 >> 16 = 919.
+  regions: []            # still unmapped: the delves are instanced, so the plugin
+                         # identifies the area from chat. Capture mode records what it
+                         # sees here so this can become a faster first check later.
+  widgets:
+    loot_chest_group: 919                    # InterfaceID.DomEndLevelUi, group of every id below
+    loot_chest_value: 60227604               # LOOT_VALUE, the "Value: X GP" text
+    loot_chest_contents: 60227603            # LOOT_CONTENTS, the item list
+    loot_chest_earned_header: 60227594       # EARNED_LOOT_HEADER
+    loot_chest_claim_header: 60227593        # LOOT_CLAIM_HEADER
+    btn_claim: 60227598                      # BTN_CLAIM, "Claim & Leave"
+    btn_leave: 60227600                      # BTN_LEAVE
+    btn_descend: 60227607                    # BTN_DESCEND, "Descend"
+    scoreboard_group: 920                    # InterfaceID.DomScoreboard; read-only, unused
+  varbits:
+    delve_level: null    # not found in gameval; chat remains the source of truth
+  objects:
+    burrow_hole: null    # loot is claimed here; glows yellow on a unique roll
+  npcs:
+    doom: null
+
+# Noted for later, not used yet: InterfaceID$DomScoreboard (group 920) exposes per-level
+# completion counts and best times as individual components, for both the personal and
+# global columns. A future version could therefore read lifetime completions straight
+# from the in-game scoreboard instead of from screenshots, which would replace the
+# legacy scoreboard input entirely. Out of scope here. Before wiring it up, check that
+# it reads only the player's own column and nothing identifying.
+
+# ---------------------------------------------------------------- legacy
+# Constants the screenshot pipeline (legacy/doom_dash.py) used, kept verbatim so runs from
+# before the plugin existed keep the fixed prices they were scored under. The acceptance
+# test reproduces the legacy export from these. Never apply them to plugin-logged runs:
+# those carry their own prices, recorded at the moment of each event.
+legacy:
+  as_of: "2026-11-23"
+  gauntlets_m: 56.38          # GE average the author saw on 2026-11-23
+  bracelet_m: 15.0
+  demon_tear_gp: 281
+  tears_qty: 10000
+  ge_tax_rate: 0.02
+  ge_tax_cap_m: 5.0
+  eye_m: 33.4
+  treads_m: 145.0
+  supplies_m: 0.07            # per run
+  commons_m:                  # expected commons through delve d, in millions
+    5: 0.226
+    6: 0.290
+    7: 0.358
+    8: 0.429
+    9: 0.501
+    10: 0.574
+  depths:                     # (depth, minutes per run) shown on the dashboard
+    - { depth: 8,  minutes_offset: 0.0 }
+    - { depth: 7,  minutes_offset: -2.5 }
+    - { depth: 9,  minutes_offset: 3.5 }
+    - { depth: 10, minutes_offset: 7.0 }
+  default_cycle_minutes: 15.0

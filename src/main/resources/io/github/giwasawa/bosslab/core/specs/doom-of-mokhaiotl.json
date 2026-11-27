@@ -1,0 +1,119 @@
+{
+ "_generated": "GENERATED FILE. Do not edit. Produced by tools/build_plugin_spec.py from bosses/<id>/spec.yaml, which is the single source of truth.",
+ "boundary_unit": "delve",
+ "chat_patterns": [
+  {
+   "key": "delve_complete",
+   "pattern": "^Delve level:\\s*(?<delve>\\d+)\\s+duration:\\s*(?<duration>\\d+:\\d\\d(?:\\.\\d+)?)\\.(?:\\s*Personal best:\\s*(?<pb>\\d+:\\d\\d(?:\\.\\d+)?))?",
+   "verified": false
+  },
+  {
+   "key": "run_complete",
+   "pattern": "^Delve level\\s*1\\s*-\\s*8\\s+duration:\\s*(?<duration>\\d+:\\d\\d(?:\\.\\d+)?)\\.(?:\\s*Personal best:\\s*(?<pb>\\d+:\\d\\d(?:\\.\\d+)?))?",
+   "verified": false
+  },
+  {
+   "key": "deep_delves",
+   "pattern": "^Deep delves completed:\\s*(?<count>\\d+)",
+   "verified": false
+  },
+  {
+   "key": "pet",
+   "pattern": "^You have a funny feeling like you're being followed",
+   "verified": true
+  },
+  {
+   "key": "pet_backpack",
+   "pattern": "^You feel something weird sneaking into your backpack",
+   "verified": true
+  }
+ ],
+ "crafted_value": [
+  {
+   "ge_tax_cap": 5000000,
+   "ge_tax_rate": 0.02,
+   "item_id": 31109,
+   "key": "cloth",
+   "output_item_id": 31106,
+   "subtract": [
+    {
+     "item_id": 19544,
+     "qty": 1
+    },
+    {
+     "item_id": 31111,
+     "qty": 10000
+    }
+   ]
+  }
+ ],
+ "id": "doom-of-mokhaiotl",
+ "ids": {
+  "npcs": {
+   "doom": null
+  },
+  "objects": {
+   "burrow_hole": null
+  },
+  "regions": [],
+  "varbits": {
+   "delve_level": null
+  },
+  "widgets": {
+   "btn_claim": 60227598,
+   "btn_descend": 60227607,
+   "btn_leave": 60227600,
+   "loot_chest_claim_header": 60227593,
+   "loot_chest_contents": 60227603,
+   "loot_chest_earned_header": 60227594,
+   "loot_chest_group": 919,
+   "loot_chest_value": 60227604,
+   "scoreboard_group": 920
+  }
+ },
+ "name": "Doom of Mokhaiotl",
+ "rate_cap_at": 9,
+ "scoreboard_cap_label": "8+",
+ "uniques": [
+  {
+   "is_pet": false,
+   "item_id": 31109,
+   "key": "cloth",
+   "min_boundary": 2,
+   "name": "Mokhaiotl cloth"
+  },
+  {
+   "is_pet": false,
+   "item_id": 31115,
+   "key": "eye",
+   "min_boundary": 3,
+   "name": "Eye of Ayak"
+  },
+  {
+   "is_pet": false,
+   "item_id": 31088,
+   "key": "treads",
+   "min_boundary": 4,
+   "name": "Avernic treads"
+  },
+  {
+   "is_pet": true,
+   "item_id": 31130,
+   "key": "pet",
+   "min_boundary": 6,
+   "name": "Dom"
+  }
+ ],
+ "untradeable_item_ids": [
+  5317,
+  29378,
+  30105,
+  31109,
+  31113,
+  31130
+ ],
+ "untradeable_names": [
+  "Clue scroll (elite)"
+ ],
+ "version": "2026-11-26"
+}

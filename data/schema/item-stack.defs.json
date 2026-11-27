@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Giwasawa/osrs-boss-lab/data/schema/item-stack.defs.json",
+  "title": "Shared item-stack definitions",
+  "$defs": {
+    "itemStack": {
+      "type": "object",
+      "description": "A quantity of one item together with the price that was in force at the moment it was recorded. Section 4.1 of the brief: values never change after they are logged. Field names are short because a run holds dozens of these and section 2.4 sets a storage budget of a few KB per run; repeated key names were a third of the file before they were shortened.",
+      "required": ["id", "q"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "OSRS item id, unnoted. A noted stack is recorded against its loose id, with n set."
+        },
+        "q": {
+          "type": "integer",
+          "description": "Quantity. Negative in a diff means the item was consumed. For potions this counts doses, not items: a (4) becoming a (3) is q of -1 against the dose unit."
+        },
+        "p": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Price per unit in gp at the moment of recording, or per dose for a potion. Null means a tradeable item had no price available. Null is not zero and must not be treated as free."
+        },
+        "src": {
+          "type": "string",
+          "enum": ["crafted", "untradeable_zero", "missing"],
+          "description": "How p was decided, when it was anything other than a plain price lookup. Absent is the common case and means RuneLite's ItemManager supplied the price. crafted: a crafted_value rule in the boss spec, such as the Mokhaiotl cloth. untradeable_zero: ItemComposition reported the item untradeable, so 0 gp. missing: tradeable but no price, so p is null and the dashboard shows 'price missing'."
+        },
+        "n": {
+          "type": "boolean",
+          "description": "Present and true when the stack was held in noted form. Absent means not noted."
+        }
+      }
+    }
+  }
+}

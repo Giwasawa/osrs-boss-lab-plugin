@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Giwasawa/osrs-boss-lab/data/schema/prices.schema.json",
+  "title": "Reference price snapshot",
+  "description": "A weekly, immutable snapshot of GE prices for the items named in every boss spec. Reference data only: it is used for spec defaults, the simulator and any future static site, never to revalue a logged run. A player's own figures come from the prices the plugin recorded with each event.",
+  "type": "object",
+  "required": ["fetched_at", "source", "prices"],
+  "additionalProperties": false,
+  "properties": {
+    "fetched_at": { "type": "string", "format": "date-time", "description": "UTC." },
+    "source": {
+      "type": "string",
+      "description": "Which wiki endpoint produced this, for example https://prices.runescape.wiki/api/v1/osrs/latest"
+    },
+    "user_agent": { "type": "string", "description": "The descriptive User-Agent the pipeline sent, kept for the record." },
+    "licence": { "type": "string", "description": "Price data from the OSRS Wiki, CC BY-SA." },
+    "item_count": { "type": "integer" },
+    "prices": {
+      "type": "object",
+      "description": "Item id to price record.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" },
+          "high": { "type": ["integer", "null"] },
+          "low": { "type": ["integer", "null"] },
+          "mid": { "type": ["integer", "null"], "description": "Midpoint of high and low, which is what the engine uses." },
+          "high_time": { "type": ["integer", "null"] },
+          "low_time": { "type": ["integer", "null"] },
+          "tradeable": { "type": ["boolean", "null"] }
+        }
+      }
+    },
+    "flagged": {
+      "type": "array",
+      "description": "Items whose price moved more than the pipeline's threshold since the last snapshot. These open a pull request instead of publishing automatically.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "item_id": { "type": "integer" },
+          "name": { "type": "string" },
+          "previous": { "type": ["integer", "null"] },
+          "current": { "type": ["integer", "null"] },
+          "change_pct": { "type": "number" }
+        }
+      }
+    }
+  }
+}

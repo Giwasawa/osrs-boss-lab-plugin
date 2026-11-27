@@ -1,0 +1,366 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Giwasawa/osrs-boss-lab/data/schema/run-log.schema.json",
+  "title": "Boss Lab run record",
+  "description": "One run of one boss. The plugin writes one of these per line into ~/.runelite/osrs-boss-lab/<boss-id>/runs-YYYY-MM.jsonl. Contains no personal data: no RSN, no account id, no other players, no location outside the boss area.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "plugin_version",
+    "boss",
+    "spec_version",
+    "run_id",
+    "started_at",
+    "outcome",
+    "depth_reached",
+    "boundaries"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "description": "Version of this schema the line was written under."
+    },
+    "plugin_version": {
+      "type": "string"
+    },
+    "boss": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$",
+      "description": "Boss id, matching the folder name under bosses/. For example doom-of-mokhaiotl."
+    },
+    "spec_version": {
+      "type": "string",
+      "description": "Version of the boss spec.yaml in force when the run was logged. Drop rates may change; a run keeps the version it was logged under."
+    },
+    "reference_version": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Version of the data/reference price snapshot, when one was used. Normally null, because prices come from ItemManager at the moment of the event."
+    },
+    "run_id": {
+      "type": "string",
+      "description": "Random identifier for this run. Not derived from anything about the account."
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC."
+    },
+    "ended_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time",
+      "description": "UTC. null if the client closed before the run ended."
+    },
+    "start_tick": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "Game tick the run started on. Null for records imported from a chat log, which has no tick information."
+    },
+    "end_tick": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "claim",
+        "death",
+        "logout",
+        "unknown"
+      ],
+      "description": "claim: the player took the loot and left. death: the player died and forfeited it. logout: the client left mid-run. unknown: the plugin could not tell."
+    },
+    "depth_reached": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Deepest boundary reached. For Doom this is the delve number, uncapped: deep delves past 8 are recorded with their real number."
+    },
+    "death_fee": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "Reclaim fee in gp, when the game showed one. null when not shown. On a death run net = -(supplies) - death_fee."
+    },
+    "chest_value_last": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "The last 'Value: X GP' the loot chest showed before the run ended. On a death this is the loot that was forfeited, because no chest interface opens on a death. Confirmed in game 2026-11-26: a death shows no chest, the value simply goes to zero minus the fee."
+    },
+    "boundaries": {
+      "type": "array",
+      "description": "One record per boundary. For Doom, one per delve, in order.",
+      "items": {
+        "$ref": "#/$defs/boundary"
+      }
+    },
+    "inventory_start": {
+      "type": "array",
+      "description": "Full snapshot at run start. Later boundaries carry diffs only, to keep a run near 2-3 KB.",
+      "items": {
+        "$ref": "item-stack.defs.json#/$defs/itemStack"
+      }
+    },
+    "equipment_start": {
+      "type": "array",
+      "items": {
+        "$ref": "item-stack.defs.json#/$defs/itemStack"
+      }
+    },
+    "rune_pouch_start": {
+      "type": "array",
+      "description": "Rune pouch contents read from the rune pouch varbits, the same data RuneLite's own rune pouch overlay uses. Covers the divine pouch's extra slots.",
+      "items": {
+        "$ref": "item-stack.defs.json#/$defs/itemStack"
+      }
+    },
+    "pb_lines": {
+      "type": "array",
+      "description": "Delve duration and personal best lines, as parsed values rather than raw text.",
+      "items": {
+        "type": "object",
+        "required": [
+          "delve",
+          "duration_s"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "delve": {
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Delve number, or the range string '1-8' for the whole-run line."
+          },
+          "duration_s": {
+            "type": "number"
+          },
+          "pb_s": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "is_new_pb": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "deep_delves_completed": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "Parsed from the 'Deep delves completed: N' chat line, when it appears."
+    },
+    "unknown_events": {
+      "type": "array",
+      "description": "Capture mode only. Widget, chat, animation and object ids seen inside the boss area that the spec does not yet map. The player plays a few runs, then the ids are mapped in spec.yaml. Nothing is hard-coded in the plugin.",
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "tick"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "widget",
+              "animation",
+              "object",
+              "varbit",
+              "graphic"
+            ]
+          },
+          "tick": {
+            "type": "integer"
+          },
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a chat event, the message text. Only messages from the game itself are captured, never another player's."
+          }
+        }
+      }
+    },
+    "totals": {
+      "type": "object",
+      "description": "Money totals baked into the record. Written only when a month is pruned: once the per-boundary diffs are dropped the figures can no longer be recomputed, so they are fixed here first. Absent on a full record, where the engine computes them from the diffs.",
+      "additionalProperties": false,
+      "properties": {
+        "loot": {
+          "type": "integer",
+          "description": "Loot the player kept, in gp."
+        },
+        "loot_lost": {
+          "type": "integer",
+          "description": "Loot forfeited to a death, in gp."
+        },
+        "supplies": {
+          "type": "integer",
+          "description": "Supplies consumed across the run, in gp."
+        },
+        "net": {
+          "type": "integer",
+          "description": "Kept loot less supplies, less the reclaim fee on a death."
+        }
+      }
+    },
+    "pruned": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "True when raw per-boundary detail was dropped from this record by the 'Keep raw events for N months' option. The run summary and timings remain; loot lists and inventory diffs do not."
+    }
+  },
+  "$defs": {
+    "boundary": {
+      "type": "object",
+      "required": [
+        "index",
+        "result"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Boundary number. For Doom, the delve level. Not capped at 8."
+        },
+        "label": {
+          "type": "string",
+          "description": "How the scoreboard names it. Delves past 8 carry the label '8+' as well as their real index."
+        },
+        "result": {
+          "type": "string",
+          "enum": [
+            "cleared",
+            "died"
+          ]
+        },
+        "start_tick": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "end_tick": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "started_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "ended_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "duration_s": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Fight time for this boundary."
+        },
+        "idle_s": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "From this delve's chest appearing to the next delve starting: looting, restoring, positioning. The last boundary of a run has no idle time, so this is null there."
+        },
+        "loot": {
+          "type": "array",
+          "description": "What the chest showed for this boundary, priced at the moment it was shown.",
+          "items": {
+            "$ref": "item-stack.defs.json#/$defs/itemStack"
+          }
+        },
+        "chest_value_gp": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The interface's own 'Value: X GP' figure, kept alongside our computed total so the two can be compared."
+        },
+        "inventory_diff": {
+          "type": "array",
+          "description": "Change since the previous boundary. Negative quantities are consumption. Potions are in doses.",
+          "items": {
+            "$ref": "item-stack.defs.json#/$defs/itemStack"
+          }
+        },
+        "equipment_diff": {
+          "type": "array",
+          "items": {
+            "$ref": "item-stack.defs.json#/$defs/itemStack"
+          }
+        },
+        "rune_pouch_diff": {
+          "type": "array",
+          "items": {
+            "$ref": "item-stack.defs.json#/$defs/itemStack"
+          }
+        },
+        "damage_taken": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Sum of hitsplats on the local player during this boundary."
+        },
+        "prayer_used": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Prayer points spent during this boundary."
+        },
+        "uniques": {
+          "type": "array",
+          "description": "Unique item keys rolled at this boundary. A unique is recorded the moment it is rolled, even if the run later ends in a death.",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

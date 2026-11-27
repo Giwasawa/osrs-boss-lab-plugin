@@ -1,0 +1,181 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Giwasawa/osrs-boss-lab/data/schema/boss-spec.schema.json",
+  "title": "Boss spec",
+  "description": "Everything the plugin and the engine need to know about one boss, as data. Nothing in plugin core/ or engine core/ names a specific boss. Adding a boss means adding one of these plus a plugin module, an engine adapter and a dashboard tab.",
+  "type": "object",
+  "required": ["id", "name", "version", "run", "boundaries", "uniques"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "name": { "type": "string" },
+    "version": { "type": "string", "description": "Bump when any rate or value changes. Runs keep the version they were logged under." },
+    "status": { "type": "string", "enum": ["implemented", "stub"] },
+    "wiki": { "type": "string", "format": "uri" },
+    "licence_note": { "type": "string", "description": "Rate and quantity data taken from the OSRS Wiki, CC BY-SA." },
+
+    "run": {
+      "type": "object",
+      "description": "What counts as one run. Also the fields a cross-boss comparison page would need later; that page is out of scope now.",
+      "required": ["definition", "unit"],
+      "properties": {
+        "definition": { "type": "string" },
+        "unit": { "type": "string", "description": "What one boundary is called: delve, kill, wave, room." },
+        "typical_minutes": { "type": ["number", "null"] },
+        "commons_per_run_gp": { "type": ["number", "null"] },
+        "supplies_per_run_gp": { "type": ["number", "null"] },
+        "max_depth": { "type": ["integer", "null"], "description": "null when a run can go arbitrarily deep." }
+      }
+    },
+
+    "boundaries": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["depth", "kill"], "description": "depth: one run has many numbered boundaries that get harder. kill: one run is one kill." },
+        "rate_cap_at": { "type": ["integer", "null"], "description": "Boundary number past which rates stop improving. Every deeper boundary uses this one's rates." },
+        "scoreboard_cap_label": { "type": ["string", "null"], "description": "How the in-game scoreboard labels everything past the cap, for example '8+'." },
+        "quantity_multiplier": {
+          "type": "object",
+          "description": "Loot quantity scaling per boundary, relative to the reference boundary.",
+          "properties": {
+            "reference": { "type": "integer", "description": "The boundary the published quantities are stated for." },
+            "formula": { "type": "string", "description": "How a quantity at boundary n is derived." },
+            "by_boundary": { "type": "object", "additionalProperties": { "type": "number" } }
+          }
+        }
+      }
+    },
+
+    "uniques": {
+      "type": "array",
+      "description": "Rare drops tracked individually, with a per-boundary denominator.",
+      "items": {
+        "type": "object",
+        "required": ["key", "name", "rates"],
+        "properties": {
+          "key": { "type": "string", "pattern": "^[a-z0-9_]+$", "description": "Short key used in run logs and the engine." },
+          "name": { "type": "string" },
+          "item_id": { "type": ["integer", "null"] },
+          "is_pet": { "type": "boolean" },
+          "min_boundary": { "type": "integer", "description": "Boundary from which this item can drop at all." },
+          "rates": {
+            "type": "object",
+            "description": "Boundary number to denominator. One in N per completion of that boundary.",
+            "additionalProperties": { "type": "number" }
+          },
+          "source": { "type": "string" }
+        }
+      }
+    },
+
+    "commons": {
+      "type": "array",
+      "description": "The regular loot table. Quantities are stated for the reference boundary and scale by quantity_multiplier.",
+      "items": {
+        "type": "object",
+        "required": ["item_id", "name", "rate"],
+        "properties": {
+          "item_id": { "type": ["integer", "null"] },
+          "name": { "type": "string" },
+          "qty_min": { "type": ["integer", "null"] },
+          "qty_max": { "type": ["integer", "null"] },
+          "rate": { "type": ["number", "string"], "description": "Chance per roll, as a number or an 'a/b' string." },
+          "noted": { "type": "boolean" },
+          "note": { "type": ["string", "null"] },
+          "source": { "type": ["string", "null"] }
+        }
+      }
+    },
+
+    "guaranteed": {
+      "type": "array",
+      "description": "Drops that always happen at a given boundary.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "item_id": { "type": "integer" },
+          "name": { "type": "string" },
+          "by_boundary": { "type": "object", "additionalProperties": { "type": "integer" } },
+          "source": { "type": "string" }
+        }
+      }
+    },
+
+    "untradeable_zero_value": {
+      "type": "array",
+      "description": "Items known to be untradeable, so worth 0 gp. The plugin still checks ItemComposition.isTradeable at runtime; this list is the documented expectation, with a source per entry, so a wrong assumption is visible rather than silent.",
+      "items": {
+        "type": "object",
+        "required": ["item_id", "name", "source"],
+        "properties": {
+          "item_id": { "type": ["integer", "null"] },
+          "name": { "type": "string" },
+          "source": { "type": "string" },
+          "note": { "type": ["string", "null"] }
+        }
+      }
+    },
+
+    "crafted_value": {
+      "type": "array",
+      "description": "Items whose worth is not their own price. Checked first when valuing an item, before the untradeable test. Each part is priced at the moment of the event.",
+      "items": {
+        "type": "object",
+        "required": ["key", "item_id", "formula"],
+        "properties": {
+          "key": { "type": "string" },
+          "item_id": { "type": "integer" },
+          "formula": { "type": "string", "description": "Human-readable statement of the rule." },
+          "output": { "type": "object", "properties": { "item_id": { "type": "integer" }, "name": { "type": "string" } } },
+          "subtract": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "item_id": { "type": "integer" },
+                "name": { "type": "string" },
+                "qty": { "type": "integer" }
+              }
+            }
+          },
+          "ge_tax": {
+            "type": "object",
+            "properties": {
+              "rate": { "type": "number" },
+              "cap": { "type": "integer" }
+            }
+          },
+          "source": { "type": "string" }
+        }
+      }
+    },
+
+    "chat_patterns": {
+      "type": "array",
+      "description": "Regular expressions matched against game messages. Named groups feed the parsed fields of a run record. Kept here, not in Java, so a wording change is a data edit.",
+      "items": {
+        "type": "object",
+        "required": ["key", "pattern"],
+        "properties": {
+          "key": { "type": "string" },
+          "pattern": { "type": "string" },
+          "example": { "type": ["string", "null"] },
+          "verified": { "type": "boolean", "description": "False until seen in a capture-mode log. The wiki does not document these lines, so they start unverified." },
+          "note": { "type": ["string", "null"] }
+        }
+      }
+    },
+
+    "ids": {
+      "type": "object",
+      "description": "Game ids the plugin needs. Everything starts null and is filled in from capture mode rather than guessed.",
+      "properties": {
+        "regions": { "type": "array", "items": { "type": "integer" } },
+        "widgets": { "type": "object", "additionalProperties": { "type": ["integer", "null"] } },
+        "varbits": { "type": "object", "additionalProperties": { "type": ["integer", "null"] } },
+        "objects": { "type": "object", "additionalProperties": { "type": ["integer", "null"] } },
+        "npcs": { "type": "object", "additionalProperties": { "type": ["integer", "null"] } }
+      }
+    }
+  }
+}

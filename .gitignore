@@ -1,0 +1,12 @@
+.gradle/
+build/
+out/
+*.class
+.idea/
+*.iml
+.DS_Store
+__pycache__/
+*.py[cod]
+# Real run logs are the player's own data and are never committed.
+*.jsonl
+*.jsonl.gz
