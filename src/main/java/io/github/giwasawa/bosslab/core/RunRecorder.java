@@ -1,6 +1,7 @@
 package io.github.giwasawa.bosslab.core;
 
 import io.github.giwasawa.bosslab.core.model.BoundaryRecord;
+import io.github.giwasawa.bosslab.core.model.LoggedItem;
 import io.github.giwasawa.bosslab.core.model.RunRecord;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -62,6 +63,8 @@ public class RunRecorder implements RunContext
 	private BoundaryRecord open;
 	/** True once a boundary has closed as a death. The run can then only end as one. */
 	private boolean died;
+	/** Whether the chest has been read since the last boundary closed. */
+	private boolean chestRead;
 
 	private InventoryTracker.Snapshot invAtBoundary;
 	private InventoryTracker.Snapshot equipAtBoundary;
@@ -150,6 +153,7 @@ public class RunRecorder implements RunContext
 		if (prev != null)
 		{
 			prev.idleS = round((nowMs - lastClosedMs) / 1000.0);
+			markChestUnread(prev);
 		}
 		open = new BoundaryRecord(index);
 		open.label = spec.labelFor(index);
@@ -178,6 +182,7 @@ public class RunRecorder implements RunContext
 			}
 			// The gap never ended, so whatever was measured for it is void.
 			prev.idleS = null;
+			prev.chestNotRead = null;
 			boundaryStartedMs = lastClosedMs;
 			if (prev.endTick != null)
 			{
@@ -222,6 +227,22 @@ public class RunRecorder implements RunContext
 		died = !cleared;
 	}
 
+	/**
+	 * Flag a cleared boundary whose chest was never looked at.
+	 *
+	 * <p>The game only sends the pile while the chest is open. A player who descends
+	 * without opening it leaves nothing to read, so that boundary's loot turns up in
+	 * the next reading, on a later boundary. The run's total is still right; the
+	 * split is not, and this says so rather than letting it read as "no loot".
+	 */
+	private void markChestUnread(BoundaryRecord b)
+	{
+		if (b != null && "cleared".equals(b.result) && !chestRead)
+		{
+			b.chestNotRead = true;
+		}
+	}
+
 	/** Put the boundary being fought, or a fresh one, into the record with a result. */
 	private void finish(int index, String label, String result)
 	{
@@ -245,11 +266,15 @@ public class RunRecorder implements RunContext
 		b.inventoryDiff.addAll(tracker.diff(spec, invAtBoundary, inv));
 		b.equipmentDiff.addAll(tracker.diff(spec, equipAtBoundary, equip));
 		b.runePouchDiff.addAll(tracker.diff(spec, pouchAtBoundary, pouch));
+		// Wielding or unwielding moves an item between the two, which is neither a
+		// loss nor a gain. Left in, a weapon swap would read as that weapon consumed.
+		cancelMoves(b.inventoryDiff, b.equipmentDiff);
 		invAtBoundary = inv;
 		equipAtBoundary = equip;
 		pouchAtBoundary = pouch;
 
 		run.boundaries.add(b);
+		chestRead = false;
 		run.depthReached = Math.max(run.depthReached, index);
 		open = null;
 
@@ -272,6 +297,7 @@ public class RunRecorder implements RunContext
 			// supplies spent in it were real, so it is recorded as what it was.
 			finish(open.index, open.label, "left");
 		}
+		markChestUnread(lastClosed());
 		RunRecord finished = run;
 		finished.outcome = died ? "death" : outcome;
 		finished.endedAt = now();
@@ -351,6 +377,7 @@ public class RunRecorder implements RunContext
 		if (target != null)
 		{
 			target.chestValueGp = valueGp;
+			chestRead = true;
 		}
 		// Carried forward so a death, which shows no chest at all, still knows what
 		// was forfeited.
@@ -424,8 +451,13 @@ public class RunRecorder implements RunContext
 		{
 			return -1;
 		}
+		return recordLootPile(container.getItems());
+	}
+
+	@Override
+	public int recordLootPile(Item[] items)
+	{
 		Map<Integer, Integer> now = new LinkedHashMap<>();
-		Item[] items = container.getItems();
 		if (items != null)
 		{
 			for (Item item : items)
@@ -455,6 +487,7 @@ public class RunRecorder implements RunContext
 		{
 			return now.size();
 		}
+		chestRead = true;
 		for (Map.Entry<Integer, Integer> e : now.entrySet())
 		{
 			int gained = e.getValue() - pile.getOrDefault(e.getKey(), 0);
@@ -581,6 +614,42 @@ public class RunRecorder implements RunContext
 	}
 
 	// ---- helpers -----------------------------------------------------
+	/** Remove what left one list and arrived in the other, item for item. */
+	static void cancelMoves(java.util.List<LoggedItem> one, java.util.List<LoggedItem> other)
+	{
+		for (int i = one.size() - 1; i >= 0; i--)
+		{
+			LoggedItem a = one.get(i);
+			for (int j = other.size() - 1; j >= 0; j--)
+			{
+				LoggedItem b = other.get(j);
+				if (a.itemId != b.itemId || a.qty == 0 || Integer.signum(a.qty) == Integer.signum(b.qty))
+				{
+					continue;
+				}
+				int moved = Math.min(Math.abs(a.qty), Math.abs(b.qty));
+				a = a.withQty(a.qty - Integer.signum(a.qty) * moved);
+				b = b.withQty(b.qty - Integer.signum(b.qty) * moved);
+				if (b.qty == 0)
+				{
+					other.remove(j);
+				}
+				else
+				{
+					other.set(j, b);
+				}
+			}
+			if (a.qty == 0)
+			{
+				one.remove(i);
+			}
+			else
+			{
+				one.set(i, a);
+			}
+		}
+	}
+
 	private BoundaryRecord lastClosed()
 	{
 		if (run == null || run.boundaries.isEmpty())
@@ -600,6 +669,7 @@ public class RunRecorder implements RunContext
 		run = null;
 		open = null;
 		died = false;
+		chestRead = false;
 		pile = new HashMap<>();
 		captured.clear();
 	}

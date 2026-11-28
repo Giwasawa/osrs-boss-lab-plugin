@@ -80,6 +80,25 @@ public class BossSpecTest
 	}
 
 	@Test
+	public void parsesADelveLineThatBeatThePersonalBest()
+	{
+		// A new best has its own wording: no full stop, and no "Personal best:" part.
+		Matcher m = spec.pattern("delve_complete").compiled()
+			.matcher("Delve level: 3 duration: 1:12 (new personal best)");
+		assertTrue(m.find());
+		assertEquals("3", m.group("delve"));
+		assertEquals("1:12", m.group("duration"));
+		assertEquals("new personal best", m.group("newpb"));
+		assertNull(m.group("pb"));
+
+		Matcher usual = spec.pattern("delve_complete").compiled()
+			.matcher("Delve level: 3 duration: 1:20. Personal best: 1:12");
+		assertTrue(usual.find());
+		assertNull(usual.group("newpb"));
+		assertEquals("1:12", usual.group("pb"));
+	}
+
+	@Test
 	public void parsesTheWholeRunLine()
 	{
 		Matcher m = spec.pattern("run_complete").compiled()

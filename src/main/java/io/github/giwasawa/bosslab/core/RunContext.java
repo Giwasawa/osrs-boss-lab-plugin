@@ -116,4 +116,7 @@ public interface RunContext
 	 */
 	int recordLootPile(int inventoryId);
 
+	/** As {@link #recordLootPile(int)}, from items the game has just delivered. */
+	int recordLootPile(net.runelite.api.Item[] items);
+
 }

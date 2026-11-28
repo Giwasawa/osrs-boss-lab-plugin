@@ -7,6 +7,7 @@ import java.util.Collections;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import net.runelite.api.Item;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.VarbitChanged;
@@ -32,7 +33,7 @@ import net.runelite.client.util.Text;
  *   <li><b>A "Delve level: N duration" line.</b> Delve N is cleared, on the tick of the
  *       kill, with the game's own timing and personal best.</li>
  *   <li><b>The end-of-delve interface opens</b>, titled "Level N Complete!". The loot
- *       pile behind it says what the run has earned so far. If no chat line closed the
+ *       pile the game delivers with it says what the run has earned so far. If no chat line closed the
  *       delve, this does. RuneLite's own loot tracker reads the same title and pile.</li>
  *   <li><b>The loot-claim script runs.</b> The run ended in a claim. RuneLite's loot
  *       tracker and screenshot plugin key off the same script.</li>
@@ -104,6 +105,13 @@ public class DoomModule implements BossModule
 	private int chestGroup = -1;
 	private int claimScript = -1;
 	private int levelStartVarp = -1;
+	private Set<Integer> pileInventories = Collections.emptySet();
+
+	/**
+	 * The loot pile as the game last delivered it while a delve was still being
+	 * fought. It is recorded once that delve closes, so it lands on the right one.
+	 */
+	private Item[] heldPile;
 
 	/** The delve the game last said the player dropped into. 0 when it has not said. */
 	private int announced;
@@ -188,6 +196,7 @@ public class DoomModule implements BossModule
 		chestGroup = group == null ? -1 : group;
 		Integer script = ids.script("loot_claim");
 		claimScript = script == null ? -1 : script;
+		pileInventories = BossSpec.Ids.known(ids.inventories);
 		Integer start = ids.varps == null ? null : ids.varps.get("level_start_time");
 		levelStartVarp = start == null ? -1 : start;
 	}
@@ -252,6 +261,52 @@ public class DoomModule implements BossModule
 		return ctx.capturing() && (!arenaIsInstance || ctx.inInstance());
 	}
 
+	// ---- the loot pile, as the game delivers it ----------------------
+	/**
+	 * The game sends the pile when the end-of-delve interface opens and clears it when
+	 * the interface closes. A player who descends at once leaves nothing to read a tick
+	 * later, and a real session lost three delves' loot to the fourth that way. Taking
+	 * the pile as it is delivered does not depend on when anything is read.
+	 */
+	@Override
+	public void onItemContainer(int containerId, Item[] items, RunContext ctx)
+	{
+		if (!pileInventories.contains(containerId) || items == null || !ctx.runOpen() || deathTick >= 0)
+		{
+			return;
+		}
+		boolean any = false;
+		for (Item item : items)
+		{
+			any |= item != null && item.getId() > 0 && item.getQuantity() > 0;
+		}
+		if (!any)
+		{
+			return;
+		}
+		lastSeenTick = ctx.tick();
+		if (ctx.boundaryOpen())
+		{
+			// Still fighting as far as the record knows: the clear is announced on this
+			// same tick. Loot goes to the delve that earned it, so wait for that.
+			heldPile = items.clone();
+		}
+		else
+		{
+			ctx.recordLootPile(items);
+		}
+	}
+
+	/** Record a pile that was waiting on its delve to close. */
+	private void flushPile(RunContext ctx)
+	{
+		if (heldPile != null && !ctx.boundaryOpen())
+		{
+			ctx.recordLootPile(heldPile);
+			heldPile = null;
+		}
+	}
+
 	// ---- a delve begins ---------------------------------------------
 	@Override
 	public void onNpcSpawned(int npcId, RunContext ctx)
@@ -297,6 +352,7 @@ public class DoomModule implements BossModule
 			return;
 		}
 		runOver = false;
+		heldPile = null;
 		int last = ctx.lastClosedBoundary();
 		ctx.beginBoundary(announced > last ? announced : last + 1);
 	}
@@ -318,6 +374,12 @@ public class DoomModule implements BossModule
 			chestOpen = true;
 			chestPending = true;
 			chestLoadedTick = ctx.tick();
+			if (!ctx.boundaryOpen() && ctx.runOpen())
+			{
+				// The delve is already closed, so the pile can be taken now; the title
+				// and value text have to wait a tick for the interface to be built.
+				readPile(ctx, ctx.spec().ids);
+			}
 			return;
 		}
 		if (mayCapture(ctx))
@@ -387,6 +449,7 @@ public class DoomModule implements BossModule
 			}
 		}
 
+		flushPile(ctx);
 		readPile(ctx, ids);
 
 		Integer valueId = ids.widget("loot_chest_value");
@@ -504,7 +567,9 @@ public class DoomModule implements BossModule
 		// A claim is made from the interface, so no delve is being fought. Should one
 		// have been begun by mistake, it is not a delve the player left.
 		ctx.cancelBoundary();
+		flushPile(ctx);
 		ctx.endRun("claim");
+		heldPile = null;
 		runOver = true;
 		chestOpen = false;
 		announced = 0;
@@ -529,6 +594,7 @@ public class DoomModule implements BossModule
 		chestPending = false;
 		chestOpen = false;
 		announced = 0;
+		heldPile = null;
 	}
 
 	// ---- every tick --------------------------------------------------
@@ -688,9 +754,12 @@ public class DoomModule implements BossModule
 		// A death never produces this line, so reaching here means the delve was
 		// cleared. The chest says the same thing; whichever arrives second is ignored.
 		ctx.closeBoundary(delve, spec.labelFor(delve), true);
+		flushPile(ctx);
 		if (duration != null)
 		{
-			ctx.recordPb(delve, duration, pb, pb != null && duration <= pb);
+			// A time that beats the personal best is announced with "(new personal
+			// best)" in place of the "Personal best:" part.
+			ctx.recordPb(delve, duration, pb, group(m, "newpb") != null);
 		}
 		return true;
 	}
@@ -707,7 +776,7 @@ public class DoomModule implements BossModule
 		Double pb = seconds(group(m, "pb"));
 		if (duration != null && ctx.runOpen())
 		{
-			ctx.recordPb("1-8", duration, pb, pb != null && duration <= pb);
+			ctx.recordPb("1-8", duration, pb, group(m, "newpb") != null);
 		}
 		// This is a split for the first eight delves, not the end of the run: the player
 		// may still be descending. So the run is left open.

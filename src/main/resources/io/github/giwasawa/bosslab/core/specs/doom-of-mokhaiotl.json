@@ -4,18 +4,18 @@
  "chat_patterns": [
   {
    "key": "delve_complete",
-   "pattern": "^Delve level:\\s*(?<delve>\\d+)\\s+duration:\\s*(?<duration>\\d+:\\d\\d(?:\\.\\d+)?)\\.(?:\\s*Personal best:\\s*(?<pb>\\d+:\\d\\d(?:\\.\\d+)?))?",
+   "pattern": "^Delve level:\\s*(?<delve>\\d+)\\s+duration:\\s*(?<duration>\\d+:\\d\\d(?:\\.\\d+)?)(?:\\s*\\((?<newpb>new personal best)\\))?\\.?(?:\\s*Personal best:\\s*(?<pb>\\d+:\\d\\d(?:\\.\\d+)?))?",
    "verified": true
   },
   {
    "key": "run_complete",
-   "pattern": "^Delve level\\s*1\\s*-\\s*8\\s+duration:\\s*(?<duration>\\d+:\\d\\d(?:\\.\\d+)?)\\.(?:\\s*Personal best:\\s*(?<pb>\\d+:\\d\\d(?:\\.\\d+)?))?",
-   "verified": false
+   "pattern": "^Delve level\\s*1\\s*-\\s*8\\s+duration:\\s*(?<duration>\\d+:\\d\\d(?:\\.\\d+)?)(?:\\s*\\((?<newpb>new personal best)\\))?\\.?(?:\\s*Personal best:\\s*(?<pb>\\d+:\\d\\d(?:\\.\\d+)?))?",
+   "verified": true
   },
   {
    "key": "deep_delves",
    "pattern": "^Deep delves completed:\\s*(?<count>\\d+)",
-   "verified": false
+   "verified": true
   },
   {
    "key": "pet",

@@ -14,6 +14,7 @@ import javax.swing.SwingUtilities;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.PluginPanel;
 import net.runelite.client.util.Filepath;
+import net.runelite.client.util.LinkBrowser;
 
 /**
  * The plugin's only user interface.
@@ -24,10 +25,17 @@ import net.runelite.client.util.Filepath;
  * button that copies that path. It does not open the folder: Plugin Hub plugins may not
  * start other programs, and a file manager is one.
  *
+ * <p>"Open dashboard" opens the dashboard web page in the player's browser through
+ * RuneLite's own {@code LinkBrowser.browse}. The plugin itself still sends nothing:
+ * the player pastes their copied runs into that page, which reads them locally.
+ *
  * <p>No live combat statistics appear here, not even between runs, in version 1.
  */
 public class BossLabPanel extends PluginPanel
 {
+	/** The dashboard: a static page that works the numbers out in the browser. */
+	static final String DASHBOARD_URL = "https://giwasawa.github.io/boss-lab/";
+
 	private final JLabel state = new JLabel();
 	private final JLabel boss = new JLabel();
 	private final JLabel file = new JLabel();
@@ -94,16 +102,33 @@ public class BossLabPanel extends PluginPanel
 		export.setPreferredSize(new Dimension(0, 30));
 		exported.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
 
+		// The dashboard is a web page, opened in the player's own browser by RuneLite.
+		// The plugin hands it nothing: the player pastes the copied runs in themselves.
+		JButton dashboard = new JButton("Open dashboard");
+		dashboard.setToolTipText("Open " + DASHBOARD_URL + " in your browser");
+		dashboard.addActionListener(e -> LinkBrowser.browse(DASHBOARD_URL));
+		dashboard.setPreferredSize(new Dimension(0, 30));
+
+		JLabel howTo = new JLabel("<html><body style='width:170px'>"
+			+ "<b>See your stats</b><br>"
+			+ "1. Click Copy run data.<br>"
+			+ "2. Click Open dashboard.<br>"
+			+ "3. Press Ctrl+V on the page."
+			+ "</body></html>");
+		howTo.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+
 		JPanel buttons = new JPanel(new GridLayout(0, 1, 0, 6));
 		buttons.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		buttons.add(copy);
 		buttons.add(export);
 		buttons.add(exported);
+		buttons.add(dashboard);
 
 		JPanel where = new JPanel(new BorderLayout(0, 6));
 		where.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		where.add(path, BorderLayout.NORTH);
 		where.add(buttons, BorderLayout.CENTER);
+		where.add(howTo, BorderLayout.SOUTH);
 
 		JPanel top = new JPanel(new BorderLayout(0, 8));
 		top.setBackground(ColorScheme.DARK_GRAY_COLOR);

@@ -81,6 +81,7 @@ public class DoomRunFlowTest
 
 	private final Map<Integer, Integer> inventory = new LinkedHashMap<>();
 	private final Map<Integer, Integer> pile = new LinkedHashMap<>();
+	private final Map<Integer, Integer> worn = new LinkedHashMap<>();
 	private boolean pileExists = true;
 	/** The container the game keeps the pile in while the run is still going. */
 	private final Map<Integer, Integer> during = new LinkedHashMap<>();
@@ -101,6 +102,7 @@ public class DoomRunFlowTest
 		Mockito.when(client.getTopLevelWorldView()).thenReturn(view);
 
 		Mockito.when(client.getItemContainer(InventoryID.INV)).thenAnswer(i -> container(inventory));
+		Mockito.when(client.getItemContainer(InventoryID.WORN)).thenAnswer(i -> container(worn));
 		Mockito.when(client.getItemContainer(InventoryID.DOM_LOOTPILE))
 			.thenAnswer(i -> pileExists ? container(pile) : null);
 		Mockito.when(client.getItemContainer(InventoryID.DOM_LOOTPILE_DURING))
@@ -703,6 +705,140 @@ public class DoomRunFlowTest
 		startLine(1);                           // dropped in, and no fight ever began
 		recorder.endRun("logout");
 		assertTrue(written().isEmpty());
+	}
+
+	// ---- the second real session: a quick descent, and a weapon swap ---
+	/** The game delivers the pile, as it does when the interface opens. */
+	private void pileDelivered(Map<Integer, Integer> contents)
+	{
+		module.onItemContainer(InventoryID.DOM_LOOTPILE_DURING,
+			container(contents).getItems(), recorder);
+	}
+
+	@Test
+	public void descendingAtOnceStillPutsTheLootOnItsOwnDelve() throws Exception
+	{
+		// The pile is there on the tick the interface opens and gone by the next, when
+		// the player has already descended. Nothing can be read from it a tick later.
+		pileExists = false;
+		Map<Integer, Integer> delivered = new LinkedHashMap<>();
+		startLine(1);
+		bossAppears();
+		for (int delve = 1; delve <= 3; delve++)
+		{
+			delveLine(delve, "0:45");
+			delivered.put(COAL, 40 * delve);
+			pileDelivered(delivered);
+			openChest(delve, "Value: 1 GP");
+			closeChest();
+			startLine(delve + 1);
+			tick();
+			levelStarts();
+		}
+		recorder.endRun("logout");
+
+		JsonObject run = onlyRun();
+		for (int i = 0; i < 3; i++)
+		{
+			assertEquals("delve " + (i + 1), 40, qty(boundary(run, i).getAsJsonArray("loot"), COAL));
+		}
+	}
+
+	@Test
+	public void aNewPersonalBestStillEndsTheDelveAndIsFlagged() throws Exception
+	{
+		startLine(1);
+		bossAppears();
+		module.onChatMessage(game("Delve level: 1 duration: @mes_hl_red@0:41</col> (new personal best)"),
+			recorder);
+		recorder.endRun("logout");
+
+		JsonObject run = onlyRun();
+		assertEquals("cleared", boundary(run, 0).get("result").getAsString());
+		assertEquals(41.0, boundary(run, 0).get("duration_s").getAsDouble(), 0.01);
+		JsonObject line = run.getAsJsonArray("pb_lines").get(0).getAsJsonObject();
+		assertTrue(line.get("is_new_pb").getAsBoolean());
+		assertFalse(line.has("pb_s") && !line.get("pb_s").isJsonNull());
+	}
+
+	@Test
+	public void aChestNeverOpenedIsMarkedAndItsLootLandsOnTheNextOneOpened() throws Exception
+	{
+		// The third real session: jumping down without opening the chest. The game
+		// sends no pile then, so delve 2's loot can only show up in delve 3's chest.
+		pileExists = false;
+		Map<Integer, Integer> delivered = new LinkedHashMap<>();
+		startLine(1);
+		bossAppears();
+
+		delveLine(1, "0:45");
+		delivered.put(COAL, 40);
+		pileDelivered(delivered);
+		openChest(1, "Value: 1 GP");
+		closeChest();
+		startLine(2);
+		tick();
+		levelStarts();
+
+		delveLine(2, "0:50");                   // cleared, chest left shut
+		startLine(3);
+		tick();
+		levelStarts();
+
+		delveLine(3, "0:55");
+		delivered.put(COAL, 120);
+		pileDelivered(delivered);
+		openChest(3, "Value: 3 GP");
+		recorder.endRun("logout");
+
+		JsonObject run = onlyRun();
+		assertFalse(boundary(run, 0).has("chest_not_read"));
+		assertTrue(boundary(run, 1).get("chest_not_read").getAsBoolean());
+		assertEquals(0, boundary(run, 1).getAsJsonArray("loot").size());
+		assertFalse(boundary(run, 2).has("chest_not_read"));
+		assertEquals("both delves' loot", 80, qty(boundary(run, 2).getAsJsonArray("loot"), COAL));
+	}
+
+	@Test
+	public void aPileDeliveredBeforeTheClearIsAnnouncedWaitsForIt() throws Exception
+	{
+		pileExists = false;
+		bossAppears();
+		delveLine(1, "0:45");
+		Map<Integer, Integer> delivered = new LinkedHashMap<>();
+		delivered.put(COAL, 40);
+		pileDelivered(delivered);
+		descend();
+
+		delivered.put(COAL, 100);
+		pileDelivered(delivered);               // delve 2's loot, a moment before its line
+		delveLine(2, "0:50");
+		recorder.endRun("logout");
+
+		JsonObject run = onlyRun();
+		assertEquals(40, qty(boundary(run, 0).getAsJsonArray("loot"), COAL));
+		assertEquals("not booked against the delve before", 60, qty(boundary(run, 1).getAsJsonArray("loot"), COAL));
+	}
+
+	@Test
+	public void swappingAWeaponIsNotASupplyUsed() throws Exception
+	{
+		inventory.put(GAUNTLETS, 1);            // carried
+		worn.put(BRACELET, 1);                  // worn
+		bossAppears();
+		inventory.remove(GAUNTLETS);            // swapped over mid-fight
+		inventory.put(BRACELET, 1);
+		worn.remove(BRACELET);
+		worn.put(GAUNTLETS, 1);
+		inventory.put(SHARK, 9);
+		delveLine(1, "0:45");
+		recorder.endRun("logout");
+
+		JsonObject one = boundary(onlyRun(), 0);
+		assertEquals(0, qty(one.getAsJsonArray("inventory_diff"), GAUNTLETS));
+		assertEquals(0, qty(one.getAsJsonArray("inventory_diff"), BRACELET));
+		assertEquals(0, one.getAsJsonArray("equipment_diff").size());
+		assertEquals("what was really used is still there", -1, qty(one.getAsJsonArray("inventory_diff"), SHARK));
 	}
 
 	// ---- the first real session, 2026-11-27, signal for signal -------

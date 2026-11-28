@@ -315,6 +315,13 @@
           ],
           "description": "The interface's own 'Value: X GP' figure, kept alongside our computed total so the two can be compared."
         },
+        "chest_not_read": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True when the player moved on without opening this boundary's chest. The game only sends the pile while the chest is open, so this boundary's loot is included in the next boundary whose chest was read. Run totals are unaffected. Absent or null when the chest was read."
+        },
         "inventory_diff": {
           "type": "array",
           "description": "Change since the previous boundary. Negative quantities are consumption. Potions are in doses.",

@@ -23,15 +23,25 @@ Roughly 5 KB per run, or 2.9 KB once older months are pruned to summaries.
 no attack prediction, no highlighting. It adds no menu entries, changes no menus,
 generates no input, automates nothing, and records nothing about other players. The
 only interface is a side panel showing logging status and where the log folder is, with
-one button that copies that path and one that copies your logged runs to the clipboard.
+one button that copies that path, one that copies your logged runs to the clipboard, and
+one that opens the dashboard web page in your browser.
 
 **It makes no network requests.** Prices come from RuneLite's `ItemManager`, a local
 lookup in the table RuneLite maintains by itself, so this plugin adds zero requests to
-the wiki or anyone else however many people install it.
+the wiki or anyone else however many people install it. "Open dashboard" asks RuneLite
+to open a link in your browser; the plugin passes it no data.
 
 **It stores no personal data.** No character name, account hash or id, email, IP, chat
 from other players, other players' names, or any location outside the boss area. Log
 file names are generic.
+
+## Seeing your stats
+
+1. Click **Copy run data** in the Boss Lab panel.
+2. Click **Open dashboard**, which opens <https://giwasawa.github.io/boss-lab/>.
+3. Press Ctrl+V on the page.
+
+The page works everything out in your browser. Your runs are not uploaded anywhere.
 
 ## Settings
 

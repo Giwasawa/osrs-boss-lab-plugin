@@ -31,6 +31,11 @@ public class BoundaryRecord
 
 	public final List<LoggedItem> loot = new ArrayList<>();
 	public Integer chestValueGp;
+	/**
+	 * True when the player moved on without opening this boundary's chest, so its loot
+	 * is in a later boundary's list. Absent otherwise.
+	 */
+	public Boolean chestNotRead;
 
 	public final List<LoggedItem> inventoryDiff = new ArrayList<>();
 	public final List<LoggedItem> equipmentDiff = new ArrayList<>();

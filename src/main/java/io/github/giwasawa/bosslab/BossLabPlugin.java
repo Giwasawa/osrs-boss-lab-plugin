@@ -32,6 +32,7 @@ import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.HitsplatApplied;
 import net.runelite.api.events.NpcSpawned;
+import net.runelite.api.events.ItemContainerChanged;
 import net.runelite.api.events.ScriptPreFired;
 import net.runelite.api.events.StatChanged;
 import net.runelite.api.events.VarbitChanged;
@@ -78,7 +79,7 @@ import net.runelite.client.util.ImageUtil;
 )
 public class BossLabPlugin extends Plugin
 {
-	private static final String VERSION = "0.3.0";
+	private static final String VERSION = "0.3.1";
 
 	@Inject
 	private Client client;
@@ -431,6 +432,18 @@ public class BossLabPlugin extends Plugin
 		if (activeModule != null)
 		{
 			activeModule.onScript(event.getScriptId(), activeRecorder);
+		}
+	}
+
+	@Subscribe
+	public void onItemContainerChanged(ItemContainerChanged event)
+	{
+		// Only a boss's own loot pile is of interest, and the module decides that from
+		// the container id. The player's inventory is read when a boundary closes.
+		if (active() && event.getItemContainer() != null)
+		{
+			activeModule.onItemContainer(event.getContainerId(),
+				event.getItemContainer().getItems(), activeRecorder);
 		}
 	}
 

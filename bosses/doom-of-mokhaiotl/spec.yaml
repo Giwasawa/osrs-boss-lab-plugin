@@ -204,25 +204,29 @@ untradeable_zero_value:
 # before the engine trusts them. Keeping them here means a wording change is a data edit.
 chat_patterns:
   - key: delve_complete
-    pattern: '^Delve level:\s*(?P<delve>\d+)\s+duration:\s*(?P<duration>\d+:\d\d(?:\.\d+)?)\.(?:\s*Personal best:\s*(?P<pb>\d+:\d\d(?:\.\d+)?))?'
+    pattern: '^Delve level:\s*(?P<delve>\d+)\s+duration:\s*(?P<duration>\d+:\d\d(?:\.\d+)?)(?:\s*\((?P<newpb>new personal best)\))?\.?(?:\s*Personal best:\s*(?P<pb>\d+:\d\d(?:\.\d+)?))?'
     example: "Delve level: 7 duration: 2:23. Personal best: 2:23"
     verified: true
     note: >-
       Seen in game 2026-11-27, on the tick of the kill. The game colours the times with
       a marker, "duration: @mes_hl_red@0:43</col>", which the plugin strips before
       matching. A second line follows it, "Total duration: m:ss". Optional fractional seconds cover RuneLite's "Enable precise timing" setting, which
-      shows milliseconds. The personal best clause is optional because a delve with no PB
-      yet may omit it; capture mode will confirm.
+      shows milliseconds. A time that beats the personal best is worded differently:
+      "Delve level: 3 duration: 1:12 (new personal best)", with no full stop and no
+      "Personal best:" part. That form was reported from a real log on 2026-11-27 and
+      is matched by the optional newpb group.
 
   - key: run_complete
-    pattern: '^Delve level\s*1\s*-\s*8\s+duration:\s*(?P<duration>\d+:\d\d(?:\.\d+)?)\.(?:\s*Personal best:\s*(?P<pb>\d+:\d\d(?:\.\d+)?))?'
-    example: "Delve level 1 - 8 duration: 5:54. Personal best: 5:40"
-    verified: false
+    pattern: '^Delve level\s*1\s*-\s*8\s+duration:\s*(?P<duration>\d+:\d\d(?:\.\d+)?)(?:\s*\((?P<newpb>new personal best)\))?\.?(?:\s*Personal best:\s*(?P<pb>\d+:\d\d(?:\.\d+)?))?'
+    example: "Delve level 1 - 8 duration: 12:54. Personal best: 12:37"
+    verified: true
+    note: "Seen in game 2026-11-27, on the same tick as the delve 8 line."
 
   - key: deep_delves
     pattern: '^Deep delves completed:\s*(?P<count>\d+)'
-    example: "Deep delves completed: 3"
-    verified: false
+    example: "Deep delves completed: 16"
+    verified: true
+    note: "Seen in game 2026-11-27, after clearing delve 8."
 
   - key: pet
     pattern: "^You have a funny feeling like you're being followed"

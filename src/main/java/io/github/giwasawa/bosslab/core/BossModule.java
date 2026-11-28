@@ -93,6 +93,14 @@ public interface BossModule
 	{
 	}
 
+	/**
+	 * An item container the game keeps was updated. Only the container's id and its
+	 * items are passed on, for a module to recognise a loot pile of its own.
+	 */
+	default void onItemContainer(int containerId, net.runelite.api.Item[] items, RunContext ctx)
+	{
+	}
+
 	/** Once per tick while in the area. Keep this almost empty. */
 	default void onTick(RunContext ctx)
 	{
